@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.5.3](changelog/0.5.x/0.5.3.md) — 2026-12-05
+
+Accept USGS event page URLs, add DYFI per-place intensities, ground-failure estimates, and PAGER version history, expand timeout retries, and sync mcp-ts-core 0.13.26.
+
 ## [0.5.2](changelog/0.5.x/0.5.2.md) — 2026-11-13
 
 Normalize ShakeMap maxima and preserve literal earthquake detail text.
