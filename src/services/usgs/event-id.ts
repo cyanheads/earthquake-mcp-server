@@ -13,7 +13,21 @@ const EMSC_IN_USGS_URL_MESSAGE = `EMSC event IDs cannot be wrapped in a USGS eve
 // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional check to reject ASCII control bytes before WHATWG URL parsing strips them
 const CONTROL_CHAR = /[\u0000-\u001f\u007f]/;
 const WHITESPACE_OR_BACKSLASH = /[\s\\]/;
+const HOST_TOKEN_DELIMITER = /[/?#:\\\s]/;
 const VALID_USGS_URL_EVENT_ID = /^[A-Za-z0-9_-]+$/;
+
+/**
+ * Whether a schemeless input targets `earthquake.usgs.gov` (bare host or host followed by
+ * path, port, query, fragment, whitespace, or backslash). Uses WHATWG URL parsing when valid
+ * and exact leading-token equality when `new URL` rejects invalid host characters.
+ */
+function isSchemelessUsgsUrl(raw: string): boolean {
+  try {
+    return new URL(`https://${raw}`).hostname === USGS_EVENT_HOST;
+  } catch {
+    return raw.toLowerCase().split(HOST_TOKEN_DELIMITER, 1)[0] === USGS_EVENT_HOST;
+  }
+}
 
 /** Discriminated result of parsing an `event_id` input. */
 export type ParseEventIdResult = { ok: true; eventId: string } | { ok: false; message: string };
@@ -24,7 +38,7 @@ export type ParseEventIdResult = { ok: true; eventId: string } | { ok: false; me
  * no scheme, optional tab path, query, or fragment, and case-insensitive host).
  *
  * Plain non-URL IDs pass through trimmed. URL-like inputs (containing `://` or
- * starting with `earthquake.usgs.gov`, case-insensitively) that do not match the
+ * targeting `earthquake.usgs.gov`, case-insensitively) that do not match the
  * accepted USGS event page form return `{ ok: false, message }` naming the accepted form.
  */
 export function parseEventId(raw: string): ParseEventIdResult {
@@ -35,7 +49,7 @@ export function parseEventId(raw: string): ParseEventIdResult {
 
   const lower = trimmed.toLowerCase();
   const schemeIndex = trimmed.indexOf('://');
-  const isUrlLike = schemeIndex !== -1 || lower.startsWith(USGS_EVENT_HOST);
+  const isUrlLike = schemeIndex !== -1 || isSchemelessUsgsUrl(trimmed);
   if (!isUrlLike) {
     return { ok: true, eventId: trimmed };
   }
