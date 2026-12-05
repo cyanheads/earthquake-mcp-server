@@ -1167,11 +1167,225 @@ describe('earthquakeSearchEvents — an empty first page names the type value US
     const paths = stubUsgs();
     const result = await runToolContract(earthquakeSearchEvents, {
       source: 'emsc',
-      magnitude_type: 'mww',
+      magnitude_type: 'ml',
     });
 
     expect(paths).toEqual([]);
     expect((result.structuredContent as { notice: string }).notice).toBe(BROADEN);
+  });
+
+  it.each(['mww', 'Mww', 'MWW'])(
+    'points EMSC %s empty first page to "mw" on both surfaces and preserves queryEcho (issue #78)',
+    async (magnitude_type) => {
+      const paths = stubUsgs();
+      const result = await runToolContract(earthquakeSearchEvents, {
+        source: 'emsc',
+        magnitude_type,
+      });
+
+      const notice =
+        'No events matched the query. EMSC has no "mww" magnitude_type and matches types case-sensitively. Try "mw" for moment magnitude.';
+      expect(result.structuredContent).toMatchObject({
+        count: 0,
+        queryEcho: { magnitude_type },
+        notice,
+      });
+      expect(contentText(result)).toContain(`> ${notice}`);
+      expect(paths).toEqual([]);
+    },
+  );
+
+  it('joins EMSC "mww" guidance after a limit clamp on an empty first page (issue #78)', async () => {
+    const paths = stubUsgs();
+    const result = await runToolContract(earthquakeSearchEvents, {
+      source: 'emsc',
+      magnitude_type: 'Mww',
+      limit: 5000,
+    });
+
+    const notice =
+      'Requested limit 5000; applied limit 1000, the per-call cap. No events matched the query. EMSC has no "mww" magnitude_type and matches types case-sensitively. Try "mw" for moment magnitude.';
+    expect(result.structuredContent).toMatchObject({
+      count: 0,
+      queryEcho: { magnitude_type: 'Mww', limit: 1000 },
+      notice,
+    });
+    expect(contentText(result)).toContain(`> ${notice}`);
+    expect(paths).toEqual([]);
+  });
+
+  it('keeps the paging notice for an empty later EMSC page with Mww (issue #78)', async () => {
+    const result = await runToolContract(earthquakeSearchEvents, {
+      source: 'emsc',
+      magnitude_type: 'Mww',
+      offset: 21,
+    });
+
+    const notice =
+      'No events at offset 21 — the previous page was the last one. Lower offset or broaden the filters.';
+    expect(result.structuredContent).toMatchObject({
+      count: 0,
+      queryEcho: { magnitude_type: 'Mww', offset: 21 },
+      notice,
+    });
+    expect(contentText(result)).toContain(`> ${notice}`);
+  });
+
+  it('flags an unlisted event_type member on a nonzero first USGS page on both surfaces (issue #80)', async () => {
+    const paths = stubUsgs([rawFeature]);
+    const result = await runToolContract(earthquakeSearchEvents, {
+      event_type: 'earthquake,*explosin*',
+    });
+
+    const rawNotice =
+      'event_type "*explosin*" is not a listed USGS event type. USGS matches an unlisted value against no events.';
+    const escapedNotice =
+      'event_type "\\*explosin\\*" is not a listed USGS event type. USGS matches an unlisted value against no events.';
+    expect(result.structuredContent).toMatchObject({ count: 1, notice: rawNotice });
+    expect(contentText(result)).toContain(`> ${escapedNotice}`);
+    expect(paths).toEqual([QUERY, VOCABULARY]);
+  });
+
+  it('composes clamp, unlisted comma event_type, and paging notices into one notice on a nonzero first page (issue #80)', async () => {
+    const COUNT = '/fdsnws/event/1/count';
+    const fullPage = Array.from({ length: 1000 }, (_, i) => ({ ...rawFeature, id: `us${i}` }));
+    const paths: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        paths.push(url.origin === USGS ? url.pathname : url.href);
+        if (url.origin === USGS && url.pathname === QUERY)
+          return Response.json({ type: 'FeatureCollection', features: fullPage, metadata: {} });
+        if (url.origin === USGS && url.pathname === COUNT)
+          return Response.json({ count: 1500, maxAllowed: 20000 });
+        if (url.origin === USGS && url.pathname === VOCABULARY)
+          return new Response(fixture('application.json'));
+        throw new Error(`unexpected fetch ${url.href}`);
+      }),
+    );
+
+    const result = await runToolContract(earthquakeSearchEvents, {
+      limit: 5000,
+      offset: 1,
+      event_type: 'earthquake,explosin',
+    });
+
+    const notice =
+      'Requested limit 5000; applied limit 1000, the per-call cap. event_type "explosin" is not a listed USGS event type. USGS matches an unlisted value against no events. Showing events 1–1000 of 1500 matches. Call again with offset=1001 and the same filters, source, limit and order_by for the next page.';
+    expect(result.structuredContent).toMatchObject({
+      count: 1000,
+      totalCount: 1500,
+      truncated: true,
+      nextOffset: 1001,
+      notice,
+    });
+    expect(contentText(result)).toContain(`> ${notice}`);
+    expect(paths).toEqual([QUERY, COUNT, VOCABULARY]);
+  });
+
+  it.each(['earthquake,', ',earthquake', 'earthquake,,explosion'])(
+    'emits no spurious empty-segment notice on a nonzero first USGS page for %j (issue #80)',
+    async (event_type) => {
+      const paths = stubUsgs([rawFeature]);
+      const result = await runToolContract(earthquakeSearchEvents, { event_type });
+
+      expect(result.structuredContent).toMatchObject({ count: 1 });
+      expect(result.structuredContent).not.toHaveProperty('notice');
+      expect(paths).toEqual([QUERY, VOCABULARY]);
+    },
+  );
+
+  it('does not flag magnitude_type or product_type when checking a nonzero comma event_type (issue #80)', async () => {
+    const paths = stubUsgs([rawFeature]);
+    const result = await runToolContract(earthquakeSearchEvents, {
+      event_type: 'earthquake,explosion',
+      magnitude_type: 'future-scale',
+      product_type: 'future-product',
+    });
+
+    expect(result.structuredContent).toMatchObject({ count: 1 });
+    expect(result.structuredContent).not.toHaveProperty('notice');
+    expect(paths).toEqual([QUERY, VOCABULARY]);
+  });
+
+  it.each([
+    ['single-value magnitude_type', { magnitude_type: 'm_ww' }],
+    ['single-value product_type', { product_type: 'moment_tensor' }],
+    ['later page with comma event_type', { event_type: 'earthquake,explosin', offset: 2 }],
+  ])(
+    'makes no vocabulary lookup on a nonzero USGS page for %s (issue #80)',
+    async (_label, args) => {
+      const paths = stubUsgs([rawFeature]);
+      const result = await runToolContract(earthquakeSearchEvents, args);
+
+      expect(paths).toEqual([QUERY]);
+      expect(JSON.stringify(result.structuredContent)).not.toContain('not a listed');
+    },
+  );
+
+  it('makes no vocabulary lookup on a nonzero EMSC page with comma event_type (issue #80)', async () => {
+    const paths = stubUsgs();
+    mockEmscSearch.mockResolvedValue({ events: [sampleEvent], count: 1 });
+    const result = await runToolContract(earthquakeSearchEvents, {
+      source: 'emsc',
+      event_type: 'earthquake,explosin',
+    });
+
+    expect(paths).toEqual([]);
+    expect(result.structuredContent).toMatchObject({ count: 1, ignoredFilters: ['event_type'] });
+    expect(result.structuredContent).not.toHaveProperty('notice');
+  });
+
+  it('returns the nonzero page unchanged when the comma event_type vocabulary lookup fails (issue #80)', async () => {
+    const paths = stubUsgs([rawFeature], () => new Response('Error 503', { status: 503 }));
+    const result = await runToolContract(earthquakeSearchEvents, {
+      event_type: 'earthquake,explosin',
+    });
+
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({ count: 1 });
+    expect(result.structuredContent).not.toHaveProperty('notice');
+    expect(paths).toEqual([QUERY, VOCABULARY]);
+  });
+
+  it('propagates cancellation during a nonzero comma event_type vocabulary lookup (issue #80)', async () => {
+    const controller = new AbortController();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        if (url.origin === USGS && url.pathname === QUERY)
+          return Promise.resolve(
+            Response.json({ type: 'FeatureCollection', features: [rawFeature], metadata: {} }),
+          );
+        if (url.origin === USGS && url.pathname === VOCABULARY) {
+          controller.abort();
+          return hang(url, init);
+        }
+        return Promise.reject(new Error(`unexpected fetch ${url.href}`));
+      }),
+    );
+
+    const result = await runToolContract(
+      earthquakeSearchEvents,
+      { event_type: 'earthquake,explosin' },
+      { context: { signal: controller.signal } },
+    );
+
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      error: { code: JsonRpcErrorCode.RequestCancelled },
+    });
+    expect(contentText(result)).toContain('aborted');
+  });
+
+  it('describes EMSC "mw" guidance and nonzero comma event_type checks on enrichment.notice', () => {
+    const desc = earthquakeSearchEvents.enrichment?.notice?.description ?? '';
+    expect(desc).toContain('"mw"');
+    expect(desc).toContain('"mww"');
+    expect(desc).toContain('comma-separated');
+    expect(desc).toContain('nonzero');
   });
 
   it('keeps the paging notice for an empty later EMSC page with a mixed-case filter', async () => {

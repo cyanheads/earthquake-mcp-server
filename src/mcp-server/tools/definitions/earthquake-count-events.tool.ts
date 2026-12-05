@@ -16,6 +16,7 @@ import {
 import {
   emscMagnitudeCaseNotice,
   renderNotice,
+  unlistedEventTypeListNotice,
   unlistedValueNotice,
 } from '@/mcp-server/tools/vocabulary-notice.js';
 import { getEmscService } from '@/services/emsc/emsc-service.js';
@@ -36,7 +37,7 @@ export const earthquakeCountEvents = tool('earthquake_count_events', {
         'Use to count events with confirmed public impact. Only available from USGS.',
     ),
     event_type: earthquakeFilterFields.event_type.describe(
-      'Filter by upstream event classification, e.g. "earthquake" to exclude quarry blasts and explosions from the count, or "quarry blast" to count only those; a comma-separated list such as "earthquake,explosion" counts any of them. USGS matches case-insensitively and counts zero for a value it does not list, which the notice then names. Only available from USGS.',
+      'Filter by upstream event classification, e.g. "earthquake" to exclude quarry blasts and explosions from the count, or "quarry blast" to count only those; a comma-separated list such as "earthquake,explosion" counts any of them. USGS matches case-insensitively and counts zero for an unlisted value; notice names unlisted values on zero counts and unlisted members of a comma-separated list on nonzero counts. Only available from USGS.',
     ),
     source: z
       .enum(['usgs', 'emsc'])
@@ -154,7 +155,7 @@ export const earthquakeCountEvents = tool('earthquake_count_events', {
       .string()
       .optional()
       .describe(
-        'On a count of zero, names supplied event_type, magnitude_type, or product_type values USGS does not list, with likely matches, or suggests a lowercase magnitude_type spelling for EMSC. Absent when neither applies.',
+        'On a count of zero, names supplied event_type, magnitude_type, or product_type values USGS does not list, with likely matches, or for EMSC suggests "mw" for "mww" or a lowercase magnitude_type spelling; on a nonzero USGS count, names any unlisted members of a comma-separated event_type. Absent when none applies.',
       ),
   },
 
@@ -364,13 +365,15 @@ export const earthquakeCountEvents = tool('earthquake_count_events', {
     const ignoredFilters = ignoredUsgsFilters(input, input.source);
     if (ignoredFilters.length > 0) ctx.enrich({ ignoredFilters });
 
-    if (result.count === 0) {
-      const notice =
-        input.source === 'usgs'
+    const notice =
+      result.count === 0
+        ? input.source === 'usgs'
           ? await unlistedValueNotice(params, ctx, deadline)
-          : emscMagnitudeCaseNotice(params.magnitudeType);
-      if (notice) ctx.enrich.notice(notice);
-    }
+          : emscMagnitudeCaseNotice(params.magnitudeType)
+        : input.source === 'usgs'
+          ? await unlistedEventTypeListNotice(params.eventType, ctx, deadline)
+          : undefined;
+    if (notice) ctx.enrich.notice(notice);
 
     return {
       count: result.count,

@@ -677,12 +677,191 @@ describe('earthquakeCountEvents — a zero names the type value USGS does not li
     const paths = stubUsgs(0);
     const result = await runToolContract(earthquakeCountEvents, {
       source: 'emsc',
-      magnitude_type: 'mww',
+      magnitude_type: 'ml',
       product_type: 'moment_tensor',
     });
 
     expect(paths).toEqual([]);
     expect(result.structuredContent).toMatchObject({ count: 0, source: 'emsc' });
+    expect(result.structuredContent).not.toHaveProperty('notice');
+  });
+
+  it.each(['mww', 'Mww', 'MWW'])(
+    'points EMSC %s zero count to "mw" on both surfaces and preserves queryEcho (issue #78)',
+    async (magnitude_type) => {
+      const paths = stubUsgs(0);
+      const result = await runToolContract(earthquakeCountEvents, {
+        source: 'emsc',
+        magnitude_type,
+      });
+
+      const notice =
+        'EMSC has no "mww" magnitude_type and matches types case-sensitively. Try "mw" for moment magnitude.';
+      expect(result.structuredContent).toMatchObject({
+        count: 0,
+        queryEcho: { magnitude_type },
+        notice,
+      });
+      expect(contentText(result)).toContain(`> ${notice}`);
+      expect(paths).toEqual([]);
+    },
+  );
+
+  it('flags an unlisted event_type member on a nonzero USGS count on both surfaces (issue #80)', async () => {
+    const paths = stubUsgs(17268);
+    const result = await runToolContract(earthquakeCountEvents, {
+      event_type: 'earthquake,*explosin*',
+    });
+
+    const rawNotice =
+      'event_type "*explosin*" is not a listed USGS event type. USGS matches an unlisted value against no events.';
+    const escapedNotice =
+      'event_type "\\*explosin\\*" is not a listed USGS event type. USGS matches an unlisted value against no events.';
+    expect(result.structuredContent).toMatchObject({ count: 17268, notice: rawNotice });
+    expect(contentText(result)).toContain(`> ${escapedNotice}`);
+    expect(paths).toEqual([COUNT, VOCABULARY]);
+  });
+
+  it('names close matches for unlisted comma event_type members on a nonzero USGS count (issue #80)', async () => {
+    const paths = stubUsgs(324);
+    const result = await runToolContract(earthquakeCountEvents, {
+      event_type: 'quarry blast,rock-slide',
+    });
+
+    const notice =
+      'event_type "rock-slide" is not a listed USGS event type; did you mean "Rock Slide" or "rockslide"? USGS matches an unlisted value against no events.';
+    expect(result.structuredContent).toMatchObject({ count: 324, notice });
+    expect(contentText(result)).toContain(`> ${notice}`);
+    expect(paths).toEqual([COUNT, VOCABULARY]);
+  });
+
+  it.each(['earthquake,', ',earthquake', 'earthquake,,explosion'])(
+    'emits no spurious empty-segment notice on a nonzero USGS count for %j (issue #80)',
+    async (event_type) => {
+      const paths = stubUsgs(17268);
+      const result = await runToolContract(earthquakeCountEvents, { event_type });
+
+      expect(result.structuredContent).toMatchObject({ count: 17268 });
+      expect(result.structuredContent).not.toHaveProperty('notice');
+      expect(paths).toEqual([COUNT, VOCABULARY]);
+    },
+  );
+
+  it('still reports an all-empty comma event_type on a zero USGS count (issue #80)', async () => {
+    const paths = stubUsgs(0);
+    const result = await runToolContract(earthquakeCountEvents, { event_type: ',' });
+
+    const notice =
+      'event_type "" is not a listed USGS event type. USGS matches an unlisted value against no events.';
+    expect(result.structuredContent).toMatchObject({ count: 0, notice });
+    expect(contentText(result)).toContain(`> ${notice}`);
+    expect(paths).toEqual([COUNT, VOCABULARY]);
+  });
+
+  it('does not flag magnitude_type or product_type when checking a nonzero comma event_type (issue #80)', async () => {
+    const paths = stubUsgs(17442);
+    const result = await runToolContract(earthquakeCountEvents, {
+      event_type: 'earthquake,explosion',
+      magnitude_type: 'future-scale',
+      product_type: 'future-product',
+    });
+
+    expect(result.structuredContent).toMatchObject({ count: 17442 });
+    expect(result.structuredContent).not.toHaveProperty('notice');
+    expect(paths).toEqual([COUNT, VOCABULARY]);
+  });
+
+  it.each([
+    ['single-value event_type', { event_type: 'quake' }],
+    ['single-value magnitude_type', { magnitude_type: 'm_ww' }],
+  ])(
+    'makes no vocabulary lookup on a nonzero USGS count for %s (issue #80)',
+    async (_label, args) => {
+      const paths = stubUsgs(114);
+      const result = await runToolContract(earthquakeCountEvents, args);
+
+      expect(paths).toEqual([COUNT]);
+      expect(result.structuredContent).toMatchObject({ count: 114 });
+      expect(result.structuredContent).not.toHaveProperty('notice');
+    },
+  );
+
+  it('makes no vocabulary lookup on a nonzero EMSC count with comma event_type (issue #80)', async () => {
+    const paths = stubUsgs(0);
+    mockEmscCount.mockResolvedValue({ count: 42, maxAllowed: null, exceedsLimit: false });
+    const result = await runToolContract(earthquakeCountEvents, {
+      source: 'emsc',
+      event_type: 'earthquake,explosin',
+    });
+
+    expect(paths).toEqual([]);
+    expect(result.structuredContent).toMatchObject({ count: 42, ignoredFilters: ['event_type'] });
+    expect(result.structuredContent).not.toHaveProperty('notice');
+  });
+
+  it('returns the nonzero count unchanged when the comma event_type vocabulary lookup fails (issue #80)', async () => {
+    const paths = stubUsgs(17268, () => new Response('Error 503', { status: 503 }));
+    const result = await runToolContract(earthquakeCountEvents, {
+      event_type: 'earthquake,explosin',
+    });
+
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({ count: 17268 });
+    expect(result.structuredContent).not.toHaveProperty('notice');
+    expect(paths).toEqual([COUNT, VOCABULARY]);
+  });
+
+  it('propagates cancellation during a nonzero comma event_type vocabulary lookup (issue #80)', async () => {
+    const controller = new AbortController();
+    stubUsgs(17268, (url, init) => {
+      controller.abort();
+      return hang(url, init);
+    });
+    const result = await runToolContract(
+      earthquakeCountEvents,
+      { event_type: 'earthquake,explosin' },
+      { context: { signal: controller.signal } },
+    );
+
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      error: { code: JsonRpcErrorCode.RequestCancelled },
+    });
+    expect(contentText(result)).toContain('aborted');
+  });
+
+  it('bounds a nonzero comma event_type vocabulary lookup to what remains of the call deadline (issue #80)', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(usgsModule, 'getUsgsService').mockReturnValue(
+      new usgsModule.UsgsService({} as AppConfig, {} as StorageService, USGS, 50_000),
+    );
+    const paths: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        paths.push(url.origin === USGS ? url.pathname : url.href);
+        if (url.origin === USGS && url.pathname === COUNT)
+          return new Promise<Response>((resolve) =>
+            setTimeout(() => resolve(Response.json({ count: 17268, maxAllowed: 20000 })), 45_000),
+          );
+        if (url.origin === USGS && url.pathname === VOCABULARY) return hang(url, init);
+        return Promise.reject(new Error(`unexpected fetch ${url.href}`));
+      }),
+    );
+    const started = Date.now();
+
+    const pending = runToolContract(earthquakeCountEvents, {
+      event_type: 'earthquake,explosin',
+    });
+    await vi.runAllTimersAsync();
+    const result = await pending;
+
+    expect(paths).toEqual([COUNT, VOCABULARY]);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(45_000);
+    expect(Date.now() - started).toBeLessThanOrEqual(CALL_DEADLINE_MS);
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({ count: 17268, source: 'usgs' });
     expect(result.structuredContent).not.toHaveProperty('notice');
   });
 
@@ -801,10 +980,15 @@ describe('earthquakeCountEvents — a zero names the type value USGS does not li
   });
 
   it('describes the notice field and the event_type matching', () => {
-    expect(earthquakeCountEvents.enrichment?.notice?.description).toContain('USGS does not list');
-    expect(earthquakeCountEvents.input.shape.event_type.description).toContain(
-      'case-insensitively',
-    );
-    expect(earthquakeCountEvents.input.shape.event_type.description).not.toContain('verbatim');
+    const noticeDesc = earthquakeCountEvents.enrichment?.notice?.description ?? '';
+    expect(noticeDesc).toContain('USGS does not list');
+    expect(noticeDesc).toContain('"mw"');
+    expect(noticeDesc).toContain('"mww"');
+    expect(noticeDesc).toContain('comma-separated');
+    expect(noticeDesc).toContain('nonzero');
+    const eventDesc = earthquakeCountEvents.input.shape.event_type.description ?? '';
+    expect(eventDesc).toContain('case-insensitively');
+    expect(eventDesc).toContain('nonzero');
+    expect(eventDesc).not.toContain('verbatim');
   });
 });

@@ -23,6 +23,7 @@ import {
 import {
   emscMagnitudeCaseNotice,
   renderNotice,
+  unlistedEventTypeListNotice,
   unlistedValueNotice,
 } from '@/mcp-server/tools/vocabulary-notice.js';
 import { getEmscService } from '@/services/emsc/emsc-service.js';
@@ -130,7 +131,7 @@ export const earthquakeSearchEvents = tool('earthquake_search_events', {
       .string()
       .optional()
       .describe(
-        'Guidance when limit was clamped to 1,000, when the page is empty, or when more pages remain. On an empty first page, USGS may name unlisted type filters and EMSC may suggest a lowercase magnitude_type spelling. Absent when none applies.',
+        'Guidance when limit was clamped to 1,000, when the page is empty, when a USGS comma-separated event_type includes unlisted members on a nonzero first page, or when more pages remain. On an empty first page, USGS may name unlisted type filters and EMSC may suggest "mw" for "mww" or a lowercase magnitude_type spelling. Absent when none applies.',
       ),
     ignoredFilters: z
       .array(z.string().describe('Name of an input filter that was not applied.'))
@@ -437,6 +438,11 @@ export const earthquakeSearchEvents = tool('earthquake_search_events', {
             : `Results capped at the limit (${limit}). Use earthquake_count_events to get the full count. `) +
         `Call again with offset=${nextOffset} and the same filters, source, limit and order_by for the next page.`;
 
+    const eventTypeNotice =
+      count > 0 && offset === 1 && input.source === 'usgs'
+        ? await unlistedEventTypeListNotice(params.eventType, ctx, deadline)
+        : undefined;
+
     ctx.enrich({
       queryEcho,
       ...(ignoredFilters.length ? { ignoredFilters } : {}),
@@ -444,8 +450,8 @@ export const earthquakeSearchEvents = tool('earthquake_search_events', {
       ...(result.countUnavailable ? { countUnavailable: true } : {}),
       ...(truncated ? { truncated: true, nextOffset } : {}),
     });
-    // notice is last-wins, so the clamp and paging sentences go out as one string.
-    const notice = [clampNotice, pageNotice].filter(Boolean).join(' ');
+    // notice is last-wins, so the clamp, comma event_type, and paging sentences go out as one string.
+    const notice = [clampNotice, eventTypeNotice, pageNotice].filter(Boolean).join(' ');
     if (notice) ctx.enrich.notice(notice);
     return { count, source: input.source, events };
   },

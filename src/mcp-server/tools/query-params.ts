@@ -200,14 +200,14 @@ export const earthquakeFilterFields = {
     .min(1)
     .optional()
     .describe(
-      'Filter by upstream event classification, e.g. "earthquake" to exclude quarry blasts and explosions, or "quarry blast" to see only those; a comma-separated list such as "earthquake,explosion" matches any of them. USGS matches case-insensitively and returns zero matches for a value it does not list, which the notice then names. Only available from USGS.',
+      'Filter by upstream event classification, e.g. "earthquake" to exclude quarry blasts and explosions, or "quarry blast" to see only those; a comma-separated list such as "earthquake,explosion" matches any of them. USGS matches case-insensitively and matches no events for an unlisted value; notice names unlisted values on empty results and unlisted members of a comma-separated list on nonzero first pages and counts. Only available from USGS.',
     ),
   magnitude_type: z
     .string()
     .trim()
     .optional()
     .describe(
-      'Magnitude type, e.g. "mb" or "mww"; both sources. USGS matches case-insensitively. EMSC matches its own types case-sensitively, including lowercase "mb" and "mw" and historical uppercase "ML" and "MD". Blank means omitted.',
+      'Magnitude type, e.g. "mb" or "mww" on USGS; both sources. USGS matches case-insensitively. EMSC matches its own types case-sensitively, including lowercase "mb" and "mw" and historical uppercase "ML" and "MD"; EMSC has no "mww" and uses "mw" for moment magnitude. Blank means omitted.',
     ),
   product_type: z
     .string()

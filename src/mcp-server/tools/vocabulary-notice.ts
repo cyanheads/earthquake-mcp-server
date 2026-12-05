@@ -1,5 +1,5 @@
 /**
- * @fileoverview Shared type-filter guidance for empty USGS and EMSC results, with
+ * @fileoverview Shared type-filter guidance for USGS and EMSC results, with
  * the renderer both tools' content[] trailers use for notices.
  * @module mcp-server/tools/vocabulary-notice
  */
@@ -8,6 +8,20 @@ import type { Context } from '@cyanheads/mcp-ts-core';
 import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 import type { EarthquakeQueryParams, UsgsVocabulary } from '@/services/usgs/types.js';
 import { getUsgsService } from '@/services/usgs/usgs-service.js';
+
+/**
+ * Split a comma-separated `event_type` value into its checked members. USGS ignores empty
+ * segments alongside real members (e.g. `earthquake,`, `,earthquake`, `earthquake,,explosion`),
+ * so skip them when non-empty members exist; an all-empty value (e.g. `,`) keeps its empty
+ * segments when `keepAllEmpty` is true (zero-result path).
+ */
+function eventTypeMembers(eventType: string | undefined, keepAllEmpty: boolean): string[] {
+  if (eventType == null) return [];
+  const members = eventType.split(',');
+  const nonEmpty = members.filter((member) => member.length > 0);
+  if (nonEmpty.length > 0) return nonEmpty;
+  return keepAllEmpty ? members : [];
+}
 
 /**
  * The checked values a query sends, in input order. USGS reads `eventtype` as a
@@ -23,7 +37,7 @@ function checkedValues(
       field: 'event_type',
       kind: 'event',
       list: 'eventtypes',
-      values: params.eventType?.split(',') ?? [],
+      values: eventTypeMembers(params.eventType, true),
     },
     {
       field: 'magnitude_type',
@@ -92,10 +106,30 @@ export async function unlistedValueNotice(
   return vocabulary && unlistedValueSentences(params, vocabulary);
 }
 
+/**
+ * The vocabulary sentences for unlisted non-empty members of a comma-separated `event_type`
+ * on a nonzero USGS count or first search page. Returns undefined without any lookup when
+ * `eventType` has no comma or no non-empty members, when every non-empty member is listed,
+ * or when the vocabulary could not be read before `deadline`. Caller cancellation propagates.
+ */
+export async function unlistedEventTypeListNotice(
+  eventType: string | undefined,
+  ctx: Context,
+  deadline: number,
+): Promise<string | undefined> {
+  if (eventType == null || !eventType.includes(',')) return;
+  if (eventTypeMembers(eventType, false).length === 0) return;
+  const vocabulary = await getUsgsService().getVocabulary(ctx, deadline);
+  return vocabulary && unlistedValueSentences({ eventType }, vocabulary);
+}
+
 /** Suggest an alternate spelling without inferring why EMSC found no matches. */
 export function emscMagnitudeCaseNotice(magnitudeType: string | undefined): string | undefined {
   if (magnitudeType === undefined) return;
   const lowercase = magnitudeType.toLowerCase();
+  if (lowercase === 'mww') {
+    return 'EMSC has no "mww" magnitude_type and matches types case-sensitively. Try "mw" for moment magnitude.';
+  }
   if (lowercase === magnitudeType) return;
   return `EMSC matches magnitude_type case-sensitively. Try ${JSON.stringify(lowercase)} if you meant the lowercase type.`;
 }

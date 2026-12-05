@@ -22,6 +22,7 @@ import type { EarthquakeEventOutput } from '@/mcp-server/tools/schemas.js';
 import {
   emscMagnitudeCaseNotice,
   renderNotice,
+  unlistedEventTypeListNotice,
   unlistedValueNotice,
   unlistedValueSentences,
 } from '@/mcp-server/tools/vocabulary-notice.js';
@@ -695,6 +696,9 @@ describe('unlistedValueSentences — the vocabulary check both tools share (issu
     ['a listed type in another case', { eventType: 'Quarry Blast' }],
     ['the underscore spelling USGS also lists', { eventType: 'quarry_blast' }],
     ['a comma list of listed types', { eventType: 'earthquake,explosion' }],
+    ['a trailing empty comma segment beside a listed type', { eventType: 'earthquake,' }],
+    ['a leading empty comma segment beside a listed type', { eventType: ',earthquake' }],
+    ['a middle empty comma segment beside listed types', { eventType: 'earthquake,,explosion' }],
     ['a listed magnitude type in another case', { magnitudeType: 'MWW' }],
     ['a listed product type in another case', { productType: 'Moment-Tensor' }],
     ['no checked filter', { minMagnitude: 6 }],
@@ -717,6 +721,16 @@ describe('unlistedValueSentences — the vocabulary check both tools share (issu
       'only the unlisted member of a comma list',
       { eventType: 'earthquake,quake' },
       `event_type "quake" is not a listed USGS event type. ${CLOSING}`,
+    ],
+    [
+      'only the unlisted member when empty comma segments are also present',
+      { eventType: 'earthquake,,explosin,' },
+      `event_type "explosin" is not a listed USGS event type. ${CLOSING}`,
+    ],
+    [
+      'an all-empty comma list as an unlisted empty value',
+      { eventType: ',' },
+      `event_type "" is not a listed USGS event type. ${CLOSING}`,
     ],
     [
       'a padded member, which USGS does not trim',
@@ -769,21 +783,61 @@ describe('unlistedValueSentences — the vocabulary check both tools share (issu
     expect(getVocabulary).not.toHaveBeenCalled();
     vi.restoreAllMocks();
   });
+
+  it.each([undefined, 'earthquake', 'quake', ',', ',,'])(
+    'unlistedEventTypeListNotice skips lookup for %j without non-empty comma members (issue #80)',
+    async (eventType) => {
+      const getVocabulary = vi.fn();
+      const accessor = vi
+        .spyOn(usgsModule, 'getUsgsService')
+        .mockReturnValue({ getVocabulary } as unknown as usgsModule.UsgsService);
+      expect(
+        await unlistedEventTypeListNotice(eventType, createMockContext(), Date.now() + 50_000),
+      ).toBeUndefined();
+      expect(accessor).not.toHaveBeenCalled();
+      expect(getVocabulary).not.toHaveBeenCalled();
+      vi.restoreAllMocks();
+    },
+  );
 });
 
 describe('emscMagnitudeCaseNotice', () => {
-  it.each([undefined, 'mw', 'mww', '123'])('leaves %s without a suggestion', (type) => {
+  it.each([undefined, 'mw', 'mb', 'ml', '123'])('leaves %s without a suggestion', (type) => {
     expect(emscMagnitudeCaseNotice(type)).toBeUndefined();
   });
 
+  it.each(['mww', 'Mww', 'MWW'])(
+    'points %s to "mw" because EMSC has no mww (issue #78)',
+    (type) => {
+      expect(emscMagnitudeCaseNotice(type)).toBe(
+        'EMSC has no "mww" magnitude_type and matches types case-sensitively. Try "mw" for moment magnitude.',
+      );
+    },
+  );
+
   it.each([
     ['Mw', '"mw"'],
+    ['MW', '"mw"'],
     ['ML', '"ml"'],
+    ['MD', '"md"'],
     ['A"\nB', '"a\\"\\nb"'],
   ])('suggests the lowercase spelling of %s', (type, spelling) => {
     expect(emscMagnitudeCaseNotice(type)).toBe(
       `EMSC matches magnitude_type case-sensitively. Try ${spelling} if you meant the lowercase type.`,
     );
+  });
+
+  it('describes EMSC missing mww and nonzero comma-list event_type checks on shared filter fields', () => {
+    const magDesc = earthquakeFilterFields.magnitude_type.description ?? '';
+    expect(magDesc).toContain('case-sensitively');
+    expect(magDesc).toContain('"ML"');
+    expect(magDesc).toContain('"MD"');
+    expect(magDesc).toContain('has no "mww"');
+    expect(magDesc).toContain('"mw"');
+
+    const eventDesc = earthquakeFilterFields.event_type.description ?? '';
+    expect(eventDesc).toContain('comma-separated');
+    expect(eventDesc).toContain('nonzero');
   });
 });
 
