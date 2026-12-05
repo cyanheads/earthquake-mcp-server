@@ -60,7 +60,7 @@ export const earthquakeGetFeed = tool('earthquake_get_feed', {
       .string()
       .optional()
       .describe(
-        "Opaque token for the next page, taken verbatim from a previous call's nextCursor. Omit for the first page. Do not construct, parse, or edit it — it encodes a position in the feed snapshot and is rejected if malformed.",
+        "Opaque token for the next page, taken verbatim from a previous call's nextCursor. Omit for the first page. Blank means omitted. Do not construct, parse, or edit it — it encodes a position in the feed snapshot and is rejected if malformed.",
       ),
   }),
 
@@ -142,22 +142,27 @@ export const earthquakeGetFeed = tool('earthquake_get_feed', {
   ],
 
   async handler(input, ctx) {
+    // Blank cursor reads as omitted so form clients sending "" still fetch the first page;
+    // any non-blank token (including a padded one) stays verbatim for FeedSnapshots validation.
+    const inputCursor = input.cursor?.trim() ? input.cursor : undefined;
     ctx.log.info('Fetching USGS feed', {
       magnitude_tier: input.magnitude_tier,
       time_window: input.time_window,
       limit: input.limit,
-      paged: input.cursor != null,
+      paged: inputCursor != null,
     });
 
     // A cursor carries its own page size, so limit applies, and can clamp, on a first page only.
     const clamp =
-      input.cursor == null
+      inputCursor == null
         ? clampLimit(input.limit ?? DEFAULT_PAGE_SIZE, 'earthquake_get_feed', ctx)
         : undefined;
     let snapshot: Awaited<ReturnType<typeof feedSnapshots.read>>;
     try {
-      snapshot = await feedSnapshots.read({ ...input, limit: clamp?.applied }, ctx, () =>
-        getUsgsService().getFeed(input.magnitude_tier, input.time_window, ctx),
+      snapshot = await feedSnapshots.read(
+        { ...input, cursor: inputCursor, limit: clamp?.applied },
+        ctx,
+        () => getUsgsService().getFeed(input.magnitude_tier, input.time_window, ctx),
       );
     } catch (err) {
       if (err instanceof McpError && err.code === JsonRpcErrorCode.ServiceUnavailable) {

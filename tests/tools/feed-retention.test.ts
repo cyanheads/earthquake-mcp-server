@@ -126,6 +126,26 @@ describe('feed retention', () => {
     const next = await runToolContract(earthquakeGetFeed, { cursor: output.nextCursor });
     expect(next.structuredContent).toMatchObject({ count: 1, events: [{ id: 'id1000' }] });
   });
+  it.each(['', ' ', '\t\n'])(
+    'clamps limit > 1000 with blank cursor %j and returns a working continuation cursor (issue #82)',
+    async (cursor) => {
+      mockFeed(1001);
+      const result = await runToolContract(earthquakeGetFeed, { limit: 1001, cursor });
+      expect(result.isError).not.toBe(true);
+      const output = result.structuredContent as { events: { id: string }[]; nextCursor: string };
+      expect(output).toMatchObject({
+        count: 1000,
+        totalCount: 1001,
+        truncated: true,
+        notice:
+          'Requested limit 1001; applied limit 1000, the per-call cap. Showing 1000 of 1001 events. Call again with nextCursor as cursor and the same magnitude_tier and time_window.',
+      });
+      const text = JSON.stringify(result.content);
+      expect(text).toContain('Requested limit 1001; applied limit 1000, the per-call cap.');
+      const next = await runToolContract(earthquakeGetFeed, { cursor: output.nextCursor });
+      expect(next.structuredContent).toMatchObject({ count: 1, events: [{ id: 'id1000' }] });
+    },
+  );
   it('returns 15 feed events by default', async () => {
     mockFeed(16);
     const result = await runToolContract(earthquakeGetFeed, {});

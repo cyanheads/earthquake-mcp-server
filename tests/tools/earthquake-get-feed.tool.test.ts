@@ -3,7 +3,8 @@
  * @module tests/tools/earthquake-get-feed.tool.test
  */
 
-import { createMockContext, getEnrichment } from '@cyanheads/mcp-ts-core/testing';
+import { z } from '@cyanheads/mcp-ts-core';
+import { createMockContext, getEnrichment, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { earthquakeGetFeed } from '@/mcp-server/tools/definitions/earthquake-get-feed.tool.js';
 import type { EarthquakeEventOutput } from '@/mcp-server/tools/schemas.js';
@@ -385,5 +386,93 @@ describe('earthquakeGetFeed — cursor pagination (issue #18)', () => {
     expect(text).toContain('us0');
     expect(text).toContain('us2');
     expect(text).not.toContain('us3');
+  });
+
+  it.each(['', ' ', '\t\n'])(
+    'treats blank cursor %j as omitted for a first-page read, logging paged: false (issue #82)',
+    async (cursor) => {
+      mockGetFeed.mockResolvedValue(bigFeed(50));
+
+      const ctx = createMockContext({ errors: earthquakeGetFeed.errors });
+      const infoSpy = vi.spyOn(ctx.log, 'info');
+      const input = earthquakeGetFeed.input.parse({
+        magnitude_tier: '2.5',
+        time_window: 'hour',
+        limit: 2,
+        cursor,
+      });
+      const result = await earthquakeGetFeed.handler(input, ctx);
+
+      expect(result.count).toBe(2);
+      expect(result.events.map((e) => e.id)).toEqual(['us0', 'us1']);
+      expect(getEnrichment(ctx).totalCount).toBe(50);
+      expect(getEnrichment(ctx).truncated).toBe(true);
+      expect(getEnrichment(ctx).nextCursor).toEqual(expect.any(String));
+      expect(infoSpy).toHaveBeenCalledWith(
+        'Fetching USGS feed',
+        expect.objectContaining({ paged: false }),
+      );
+
+      const contract = await runToolContract(earthquakeGetFeed, {
+        magnitude_tier: '2.5',
+        time_window: 'hour',
+        limit: 2,
+        cursor,
+      });
+      expect(contract.isError).not.toBe(true);
+      expect(contract.structuredContent).toMatchObject({
+        count: 2,
+        totalCount: 50,
+        truncated: true,
+      });
+      expect(JSON.stringify(contract.content)).toContain('us0');
+      expect(JSON.stringify(contract.content)).toContain('us1');
+    },
+  );
+
+  it('rejects a valid cursor padded with surrounding whitespace as invalid_cursor without fetching (issue #82)', async () => {
+    mockGetFeed.mockResolvedValue(bigFeed(10));
+
+    const first = await runToolContract(earthquakeGetFeed, { limit: 2 });
+    const validCursor = (first.structuredContent as { nextCursor: string }).nextCursor;
+    mockGetFeed.mockClear();
+
+    for (const padded of [` ${validCursor}`, `${validCursor} `, ` ${validCursor} `]) {
+      const reply = await runToolContract(earthquakeGetFeed, { cursor: padded });
+      expect(reply.isError).toBe(true);
+      expect(reply.structuredContent).toMatchObject({
+        error: { data: { reason: 'invalid_cursor', retryable: false } },
+      });
+      expect(JSON.stringify(reply.content)).toContain('invalid_cursor');
+    }
+    expect(mockGetFeed).not.toHaveBeenCalled();
+  });
+
+  it('keeps advertised cursor inputSchema type unchanged and documents blank as omitted (issue #82)', () => {
+    const emitted = z.toJSONSchema(earthquakeGetFeed.input, { io: 'input' }) as {
+      properties: Record<string, Record<string, unknown>>;
+    };
+    const { description, ...constraints } = emitted.properties.cursor ?? {};
+    expect(constraints).toEqual({ type: 'string' });
+    expect(description).toContain('Blank means omitted.');
+  });
+
+  it('returns the empty-feed notice for a blank cursor on an empty feed (issue #82)', async () => {
+    mockGetFeed.mockResolvedValue({
+      events: [],
+      generatedAt: '2026-05-23T10:00:00.000Z',
+      count: 0,
+      feedUrl: 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/significant_hour.geojson',
+    });
+
+    const result = await runToolContract(earthquakeGetFeed, {
+      magnitude_tier: 'significant',
+      time_window: 'hour',
+      cursor: ' ',
+    });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({ count: 0, totalCount: 0 });
+    expect((result.structuredContent as { notice?: string }).notice).toContain('significant/hour');
+    expect(JSON.stringify(result.content)).toContain('significant/hour');
   });
 });
