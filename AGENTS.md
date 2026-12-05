@@ -3,7 +3,7 @@
 **Server:** earthquake-mcp-server
 **Package:** `@cyanheads/earthquake-mcp-server`
 **Version:** 0.5.2
-**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.22`
+**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.26`
 **Engines:** Bun ≥1.4.4, Node ≥24.0.0
 **MCP SDK:** `@modelcontextprotocol/server` ^2.4.0
 **Zod:** ^4.6.7
@@ -48,9 +48,9 @@ Tailor suggestions to what's actually missing or stale — don't recite the full
 Use the existing definitions as the server-specific examples:
 
 - [earthquake-search-events.tool.ts](src/mcp-server/tools/definitions/earthquake-search-events.tool.ts) builds the shared FDSN query, calls the selected service, and enriches both client surfaces with the effective query, pagination, and ignored filters.
-- [earthquake-get-event.tool.ts](src/mcp-server/tools/definitions/earthquake-get-event.tool.ts) routes an EMSC unid (`^\d{8}_\d{7}$`) to EMSC and every other ID to USGS, and returns the normalized event, optional analysis products, and the opt-in `include` groups ([event-includes.ts](src/services/usgs/event-includes.ts)); its formatter renders all of them.
+- [earthquake-get-event.tool.ts](src/mcp-server/tools/definitions/earthquake-get-event.tool.ts) normalizes USGS event page URLs through [event-id.ts](src/services/usgs/event-id.ts), routes an EMSC unid (`^\d{8}_\d{7}$`) to EMSC and every other ID to USGS, and returns the normalized event, optional analysis products (including `detail.losspager.version_updated` and `detail.ground_failure` hazard/population estimates), and the opt-in `include` groups (`origins`, `magnitudes`, `arrivals`, `aftershock_forecast`, `pager` with optional `pager_version` returning `pager` or `pager_versions`, and `dyfi_places`; [event-includes.ts](src/services/usgs/event-includes.ts)); its formatter renders all of them.
 - `detail.moment_tensor` can carry nodal planes from a standalone `focal-mechanism`. `nodal_planes_from` identifies the plane source, while scalar metadata comes from the preferred moment tensor.
-- [earthquake-event.resource.ts](src/mcp-server/resources/definitions/earthquake-event.resource.ts) exposes the same event projection through a resource URI, without `include`.
+- [earthquake-event.resource.ts](src/mcp-server/resources/definitions/earthquake-event.resource.ts) decodes percent-encoded URIs, normalizes USGS event page URLs through [event-id.ts](src/services/usgs/event-id.ts), and exposes the same event and `detail` projection through a resource URI, without `include`.
 
 Service clients use `fetchWithTimeout` and `withRetry` with `ctx.signal`. When mapping upstream failures onto a declared reason, retain an explicit `retryable: false` and provide matching recovery text. Captured upstream error bodies stay on the server. A 2xx JSON body goes through [src/services/upstream-call.ts](src/services/upstream-call.ts): `readResponseText` gives a dropped connection the source-specific `ServiceUnavailable` message and keeps the framework error as the cause. `parseJsonBody` checks the document shape and throws `malformedResponse` (`data.reason: 'malformed_response'`) for a mismatch, which `isTransientUpstream` excludes from retries. A normalizer missing a field the source always publishes throws `malformedResponse` too.
 
@@ -60,7 +60,7 @@ Service clients use `fetchWithTimeout` and `withRetry` with `ctx.signal`. When m
 
 Search and feed `limit` share one cap, `MAX_LIMIT` (1,000), through [src/mcp-server/tools/limit-clamp.ts](src/mcp-server/tools/limit-clamp.ts): `limitSchema(describe)` advertises no maximum and `clampLimit()` reduces a larger value to the cap with a notice, a log line, and an `earthquake.limit.clamps` count. `EARTHQUAKE_CLAMP_LIMITS=false` makes the schema advertise and enforce `maximum: 1000` instead. The bounds are `z.lazy` and the description is a getter that passes the active mode's cap clause to `describe`, so both read the setting after `createApp()` loads `.env`; never read `getServerConfig()` at module load.
 
-Event lookups, feeds, searches, and counts each run under one 50-second deadline across every request and retry, inside the MCP SDK clients' 60-second default timeout; an event's product downloads share the lookup's deadline, and a search's count lookup gets what remains of the search's. The vocabulary read behind a zero USGS search or count ([vocabulary-notice.ts](src/mcp-server/tools/vocabulary-notice.ts), `UsgsService.getVocabulary`) is one attempt bounded by `REQUEST_TIMEOUT_MS` and what remains of the call's deadline; any failure leaves the zero unexplained, and the parsed list is cached on the service for 24 hours.
+Event lookups, feeds, searches, and counts each run under one 50-second deadline across every request and retry, inside the MCP SDK clients' 60-second default timeout; an event's product downloads share the lookup's deadline, and a search's count lookup gets what remains of the search's. On feed, search, and count calls, `withTimeoutExpansion` ([src/services/upstream-call.ts](src/services/upstream-call.ts)) caps attempt 1 at `Math.min(REQUEST_TIMEOUT_MS, remainingMs)`, expands a retry immediately after a local `FetchTimeout` to the remaining call deadline, and resets any other transient failure back to the per-attempt cap. The vocabulary read ([vocabulary-notice.ts](src/mcp-server/tools/vocabulary-notice.ts), `UsgsService.getVocabulary`) runs on a zero USGS search or count with type filters, and on a nonzero USGS count or first search page with a comma-separated `event_type` list containing non-empty members (single-value filters skip the lookup on nonzero calls); it is one attempt bounded by `REQUEST_TIMEOUT_MS` and what remains of the call's deadline, any failure leaves the result unexplained, and the parsed list is cached on the service for 24 hours.
 
 ### Session mode
 
@@ -91,7 +91,7 @@ Handlers receive a unified `ctx` object. Key properties:
 
 Handlers throw — the framework catches, classifies, and formats.
 
-**Recommended: typed error contract.** Declare `errors: [{ reason, code, when, recovery, retryable?, severity?, thrownBy? }]` on `tool()` / `resource()` to receive `ctx.fail(reason, …)` typed against the reason union. TypeScript catches typos at compile time, `data.reason` is auto-populated for observability, linter enforces conformance against the handler body. `recovery` is required (≥ 5 words, lint-validated) — the single source of truth for the agent's next move. The framework puts it on the wire whenever a failure carrying that `reason` arrives without a hint — a bare `ctx.fail('reason')` or a service throw with `data: { reason }` — as `data.recovery.hint`, mirrored into `content[]` text unless the message already contains it verbatim; override with an explicit `{ recovery: { hint: '...' } }` when dynamic runtime context matters. Tool error results also carry `data.requestId`, the id the server's log records for that call carry, and `content[]` closes with `(reason … · request <id>)`. Mark an entry the service layer throws with `thrownBy: 'service'` so `error-contract-unthrown` skips it — lint-only metadata, nothing at runtime reads it. Baseline codes (`InternalError`, `ServiceUnavailable`, `Timeout`, `ValidationError`, `SerializationError`, `RequestCancelled`) bubble freely and don't need declaring.
+**Recommended: typed error contract.** Declare `errors: [{ reason, code, when, recovery, retryable?, severity?, thrownBy? }]` on `tool()` / `resource()` to receive `ctx.fail(reason, …)` typed against the reason union. TypeScript catches typos at compile time, `data.reason` is auto-populated for observability, linter enforces conformance against the handler body. `recovery` is required (≥ 5 words, lint-validated) — the single source of truth for the agent's next move. The framework puts it on the wire whenever a failure carrying that `reason` arrives without a hint — a bare `ctx.fail('reason')` or a service throw with `data: { reason }` — as `data.recovery.hint`, mirrored into `content[]` text unless the message already contains it verbatim; override with an explicit `{ recovery: { hint: '...' } }` when dynamic runtime context matters. A declared `retryable` reaches the same failures the same way, as `data.retryable`, unless the throw sets its own. Tool error results also carry `data.requestId`, the id the server's log records for that call carry, and `content[]` closes with `(reason … · request <id>)`. Mark an entry the service layer throws with `thrownBy: 'service'` so `error-contract-unthrown` skips it — lint-only metadata, nothing at runtime reads it. Baseline codes (`InternalError`, `ServiceUnavailable`, `Timeout`, `ValidationError`, `SerializationError`, `RequestCancelled`) bubble freely and don't need declaring.
 
 ```ts
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
@@ -125,7 +125,7 @@ throw new Error('Item not found');           // → NotFound
 throw new Error('Invalid query format');     // → ValidationError
 
 // McpError — when no factory exists for the code
-import { McpError, JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
+import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 throw new McpError(JsonRpcErrorCode.InitializationFailed, 'Connection failed', { pool: 'primary' });
 ```
 
@@ -143,7 +143,9 @@ src/
   services/
     usgs/
       usgs-service.ts                    # USGS feeds, queries, counts, event detail
-      event-includes.ts                  # Event include groups (origins, QuakeML, aftershock forecast, PAGER)
+      event-id.ts                        # USGS event page URL extraction and validation
+      event-includes.ts                  # Event include groups (origins, QuakeML, aftershock forecast, PAGER + version history, DYFI places)
+      dyfi-places.ts                     # RFC 4180 CSV parser and projection for DYFI cdi_zip.txt
       types.ts                           # Shared seismic domain types
     emsc/
       emsc-service.ts                    # EMSC queries, counts, and by-ID lookup
@@ -246,7 +248,7 @@ When you complete a skill's checklist, check the boxes and add a completion time
 | `bun run changelog:build` | Regenerate `CHANGELOG.md` from `changelog/*.md` |
 | `bun run changelog:check` | Verify `CHANGELOG.md` is in sync (used by devcheck) |
 | `bun run lint:mcp` | Validate MCP definitions against spec |
-| `bun run lint:packaging` | Packaging surface checks — `server.json`/`manifest.json` env-var parity, `.mcpbignore` coverage, plugin manifests, the published `skills/` tree (run by devcheck) |
+| `bun run lint:packaging` | Packaging surface checks — `package.json` `author`, `server.json`/`manifest.json` env-var parity, `.mcpbignore` coverage, plugin manifests, the published `skills/` tree (run by devcheck) |
 | `bun run list-skills` | List skills in `framework-skills/` with name + description |
 | `bun run bundle` | Build, pack, and clean `dist/earthquake-mcp-server.mcpb` for one-click Claude Desktop install |
 | `bun run release:github` | Create GitHub Release from the current tag — attaches `.mcpb` bundle, uses tag subject as title |
@@ -259,7 +261,7 @@ When you complete a skill's checklist, check the boxes and add a completion time
 
 **CI is one file.** `.github/workflows/codeql.yml` is the only GitHub Actions workflow, running one job per language while CodeQL default setup is off. Verification runs locally; do not add a workflow that duplicates the local gates.
 
-`bun run bundle` produces `dist/earthquake-mcp-server.mcpb` for one-click install in Claude Desktop. `mcpb pack` reads `.mcpbignore`, so root paths to exclude need anchored entries such as `/docs/`. The server’s root `skills/` is included. After packing, `scripts/clean-mcpb.ts` removes dev dependencies, package-root agent docs, platform-specific native bindings, node-gyp intermediates, and build-only package files. Dependency `SKILL.md` files are removed at any depth. Runtime directories such as the MCP SDK’s `dist/ext/skills/` stay in the bundle. `bun run lint:packaging` checks the result. MCPB uses stdio. The GitHub Release attaches the bundle at `releases/latest/download/earthquake-mcp-server.mcpb`, which powers the README install badge.
+`bun run bundle` produces `dist/earthquake-mcp-server.mcpb` for one-click install in Claude Desktop. `mcpb pack` reads `.mcpbignore`, so root paths to exclude need anchored entries such as `/docs/`. The server’s root `skills/` is included. After packing, `scripts/clean-mcpb.ts` removes dev dependencies, package-root agent docs, platform-specific native bindings, node-gyp intermediates, build-only package files, and dependency test suites (`test/`, `tests/`, `__tests__/` at a package's root and `*.test.*`/`*.spec.*` scripts). Dependency `SKILL.md` files are removed at any depth. Runtime directories such as the MCP SDK’s `dist/ext/skills/` stay in the bundle. `bun run lint:packaging` checks the result. MCPB uses stdio. The GitHub Release attaches the bundle at `releases/latest/download/earthquake-mcp-server.mcpb`, which powers the README install badge.
 
 **Adding an env var requires both files**: `server.json` stdio `environmentVariables[]` (registry discovery) and `manifest.json` `mcp_config.env` (bundle install UX, plus `user_config` if user-prompted). `bun run lint:packaging` (run by `devcheck`) verifies the env var names align. Wire each bundle option as `${user_config.X}` and give optional string options `default: ''`. npm registry entries launch through `npx` without package arguments; the HTTP entry fixes `MCP_TRANSPORT_TYPE` with `value: 'http'`.
 
@@ -317,7 +319,7 @@ security: false                            # optional — true ONLY for a source
 ```ts
 // Framework — z is re-exported, no separate zod import needed
 import { tool, z } from '@cyanheads/mcp-ts-core';
-import { McpError, JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
+import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 
 // Server's own code — via path alias
 import { getMyService } from '@/services/my-domain/my-service.js';
@@ -327,7 +329,7 @@ import { getMyService } from '@/services/my-domain/my-service.js';
 
 ## Checklist
 
-- [ ] Zod schemas: all fields have `.describe()`, only JSON-Schema-serializable types (no `z.custom()`, `z.date()`, `z.transform()`, `z.bigint()`, `z.symbol()`, `z.void()`, `z.map()`, `z.set()`, `z.function()`, `z.nan()`)
+- [ ] Zod schemas: all fields have `.describe()`, only JSON-Schema-serializable types (no `z.custom()`, `z.date()`, `z.bigint()`, `z.symbol()`, `z.void()`, `z.map()`, `z.set()`, `z.function()`, `z.nan()`; no `.transform()` in `output`, though one in `input` lists as its input type)
 - [ ] Optional nested objects: handler guards for empty inner values from form-based clients (`if (input.obj?.field && ...)`, not just `if (input.obj)`). When regex/length constraints matter, use `z.union([z.literal(''), z.string().regex(...).describe(...)])` — literal variants are exempt from `describe-on-fields`.
 - [ ] JSDoc `@fileoverview` + `@module` on every file
 - [ ] `ctx.log` for logging, `ctx.state` for storage
@@ -338,7 +340,7 @@ import { getMyService } from '@/services/my-domain/my-service.js';
 - [ ] If wrapping external API: tests include at least one sparse payload case with omitted upstream fields
 - [ ] Registered in `createApp()` arrays (directly or via barrel exports)
 - [ ] Tests use `createMockContext()` from `@cyanheads/mcp-ts-core/testing`
-- [ ] `plugin.json` + `mcp.json` (Agent Plugins 1.0.0) populated — `plugin.json` `name` = the unscoped repo name; `version`, `description`, `author`, `homepage`, `repository`, `license`, `keywords` from `package.json`; no other top-level field. `mcp.json` holds one `"type": "stdio"` entry keyed by the unscoped name, `npx -y <full package name>`, and the same fixed `env` as `.codex-plugin/mcp.json`; user-supplied variables never appear in either file
+- [ ] `plugin.json` + `mcp.json` (Agent Plugins 1.0.0 — read by Codex, GitHub Copilot, VS Code, Kiro) populated — `plugin.json` `name` = the unscoped repo name; `version`, `description`, `author`, `homepage`, `repository`, `license`, `keywords` from `package.json`; no other top-level field. `mcp.json` holds one `"type": "stdio"` entry keyed by the unscoped name, `npx -y <full package name>`, and the same fixed `env` as `.codex-plugin/mcp.json`; user-supplied variables never appear in either file (keys reach Codex through `.codex-plugin/mcp.json` `env_vars`, which requires `.codex-plugin/plugin.json` to keep `"mcpServers": "./.codex-plugin/mcp.json"`)
 - [ ] `.codex-plugin/plugin.json` populated — `name` and `interface.displayName` are the unscoped repo name; version, description, repository, and license match `package.json`
 - [ ] `.codex-plugin/mcp.json` updated — server key is the unscoped repo name, install argument is the full npm package name; user-supplied variables use `env_vars`, never empty `env` values
 - [ ] `.claude-plugin/plugin.json` populated — unscoped name/server key, full npm install argument; version, description, author, keywords, repository, and license match `package.json`; user-supplied variables use `userConfig` and `${user_config.<option>}` references

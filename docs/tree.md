@@ -1,6 +1,6 @@
 # earthquake-mcp-server - Directory Structure
 
-Generated on: 2026-11-14 06:07:31
+Generated on: 2026-12-05 18:55:53
 
 ```text
 earthquake-mcp-server/
@@ -170,6 +170,8 @@ earthquake-mcp-server/
 │   │   │   └── emsc-service.ts
 │   │   ├── usgs/
 │   │   │   ├── aftershock-forecast.ts
+│   │   │   ├── dyfi-places.ts
+│   │   │   ├── event-id.ts
 │   │   │   ├── event-includes.ts
 │   │   │   ├── moment-tensor.ts
 │   │   │   ├── pager-estimates.ts
@@ -197,6 +199,7 @@ earthquake-mcp-server/
 │   │       ├── ci38457511.phase-data.xml
 │   │       ├── ci41567984.detail.json
 │   │       ├── ci41567984.phase-data.xml
+│   │       ├── ci41584968.cdi_zip.txt
 │   │       ├── nc75458907.detail.json
 │   │       ├── nc75458907.forecast.json
 │   │       ├── us10003re5.detail.json
@@ -205,6 +208,10 @@ earthquake-mcp-server/
 │   │       ├── us6000m0yg.phase-data.xml
 │   │       ├── us6000qw60.detail.json
 │   │       ├── us6000qw60.forecast.json
+│   │       ├── us6000tjl2.superseded.json
+│   │       ├── us6000tjl2.v7-first.alerts.json
+│   │       ├── us6000tjl2.v7-first.exposures.json
+│   │       ├── us6000u18k.cdi_zip.txt
 │   │       ├── us6000u18k.detail.json
 │   │       ├── us6000u18k.forecast.json
 │   │       ├── us6000u18k.pager.alerts.json
@@ -227,6 +234,7 @@ earthquake-mcp-server/
 │   │   └── bundle-agent-docs.test.ts
 │   ├── services/
 │   │   ├── cancellation.test.ts
+│   │   ├── dyfi-places.test.ts
 │   │   ├── emsc-service.test.ts
 │   │   ├── event-includes.test.ts
 │   │   ├── feed-snapshots.test.ts
