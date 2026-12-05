@@ -11,10 +11,11 @@ import type { StorageService } from '@cyanheads/mcp-ts-core/storage';
 import { createMockContext } from '@cyanheads/mcp-ts-core/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EarthquakeEventSchema, formatEvent } from '@/mcp-server/tools/schemas.js';
+import { CALL_DEADLINE_MS } from '@/services/upstream-call.js';
 import { shakeMapMaxima } from '@/services/usgs/shakemap-maxima.js';
 import type { UsgsFeature } from '@/services/usgs/types.js';
 import { UsgsService } from '@/services/usgs/usgs-service.js';
-import { fixture, hang } from '../helpers/usgs-fetch-stub.js';
+import { delayedResponse, fixture, hang, timedHang } from '../helpers/usgs-fetch-stub.js';
 
 function makeService(): UsgsService {
   return new UsgsService(
@@ -881,6 +882,245 @@ describe('UsgsService.getEvent — product projection (issue #25)', () => {
   });
 });
 
+describe('UsgsService.getEvent — USGS event page URL extraction (issue #83)', () => {
+  it.each([
+    ['https://earthquake.usgs.gov/earthquakes/eventpage/ci38457511', 'ci38457511'],
+    ['https://earthquake.usgs.gov/earthquakes/eventpage/ci38457511/', 'ci38457511'],
+    ['https://earthquake.usgs.gov/earthquakes/eventpage/ci38457511/executive', 'ci38457511'],
+    ['https://earthquake.usgs.gov/earthquakes/eventpage/ci38457511/dyfi/intensity', 'ci38457511'],
+    [
+      'https://earthquake.usgs.gov/earthquakes/eventpage/ci38457511/origin/detail?x=1#y',
+      'ci38457511',
+    ],
+    ['http://earthquake.usgs.gov/earthquakes/eventpage/ci38457511', 'ci38457511'],
+    ['HTTPS://EARTHQUAKE.USGS.GOV/earthquakes/eventpage/ci38457511/', 'ci38457511'],
+    ['earthquake.usgs.gov/earthquakes/eventpage/ci38457511', 'ci38457511'],
+    ['  EARTHQUAKE.USGS.GOV/earthquakes/eventpage/ci38457511/pager  ', 'ci38457511'],
+  ])('extracts event ID from %s before fetching', async (input, expectedId) => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json(makeFeature(expectedId, 7.1)));
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await makeService().getEvent(input, createMockContext());
+    expect(result.event.id).toBe(expectedId);
+    expect(new URL(String(fetchMock.mock.calls[0]?.[0])).searchParams.get('eventid')).toBe(
+      expectedId,
+    );
+  });
+
+  it('resolves an alias inside a USGS URL to the canonical event ID', async () => {
+    const feature = makeFeature('ci38457511', 7.1);
+    feature.properties.ids = ',ci38457511,us70004bn0,';
+    const fetchMock = vi.fn().mockResolvedValue(Response.json(feature));
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await makeService().getEvent(
+      'https://earthquake.usgs.gov/earthquakes/eventpage/us70004bn0/executive',
+      createMockContext(),
+    );
+    expect(result.event.id).toBe('ci38457511');
+    expect(new URL(String(fetchMock.mock.calls[0]?.[0])).searchParams.get('eventid')).toBe(
+      'us70004bn0',
+    );
+  });
+
+  it.each([
+    'https://example.com/eventpage/ci38457511',
+    'https://earthquake.usgs.gov/',
+    'https://earthquake.usgs.gov/earthquakes/eventpage/',
+    'https://earthquake.usgs.gov/earthquakes/eventpage/.',
+    'https://earthquake.usgs.gov/earthquakes/eventpage/..',
+    'https://earthquake.usgs.gov/earthquakes/eventpage/%2e%2e',
+    'https://earthquake.usgs.gov/earthquakes/eventpage/ci38457511/..',
+    'https://earthquake.usgs.gov/earthquakes/eventpage/foo/../ci38457511',
+    'https://earthquake.usgs.gov/earthquakes/eventpage/ci38457511%20bad',
+    'https://earthquake.usgs.gov/earthquakes/eventpage/ci38457511 bad',
+    'https://user:pass@earthquake.usgs.gov/earthquakes/eventpage/ci38457511',
+    'https://earthquake.usgs.gov:8443/earthquakes/eventpage/ci38457511',
+    'https://earthquake.usgs.gov:443/earthquakes/eventpage/ci38457511',
+    'http://earthquake.usgs.gov:80/earthquakes/eventpage/ci38457511',
+    'ftp://earthquake.usgs.gov/earthquakes/eventpage/ci38457511',
+    'earthquake.usgs.gov',
+    'earthquake.usgs.gov/earthquakes/map/',
+    'earthquake.usgs.gov:443/earthquakes/eventpage/ci38457511',
+    'https://earthquake.usgs.gov/earthquakes/eventpage/20190706_0000043',
+  ])('rejects invalid URL %s with ValidationError and no fetch', async (badUrl) => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const err = (await makeService()
+      .getEvent(badUrl, createMockContext())
+      .catch((e: unknown) => e)) as { code?: number; message?: string };
+    expect(err.code).toBe(JsonRpcErrorCode.ValidationError);
+    expect(err.message).toContain('https://earthquake.usgs.gov/earthquakes/eventpage/<id>');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('UsgsService.getEvent — ground_failure estimates (issue #85)', () => {
+  it('projects landslide and liquefaction hazard and population estimates beside alerts', async () => {
+    const feature = makeFeature('us6000u18k', 7.7);
+    feature.properties.products = {
+      'ground-failure': [
+        {
+          properties: {
+            'landslide-alert': 'orange',
+            'landslide-hazard-alert-value': '59.0',
+            'landslide-hazard-alert-color': 'orange',
+            'landslide-hazard-1std': '50.73791641254111, 67.59232008309618',
+            'landslide-population-alert-value': '170',
+            'landslide-population-alert-color': 'yellow',
+            'landslide-population-1std': '155.03036125719635, 179.0264399783763',
+            'liquefaction-alert': 'orange',
+            'liquefaction-hazard-alert-value': '850.0',
+            'liquefaction-hazard-alert-color': 'orange',
+            'liquefaction-hazard-1std': '810.0862783499688, 889.6562945243137',
+            'liquefaction-population-alert-value': '30000',
+            'liquefaction-population-alert-color': 'orange',
+            'liquefaction-population-1std': '27389.767927527817, 33278.365410562896',
+          },
+        },
+      ],
+    };
+    const fetchMock = vi.fn().mockResolvedValue(Response.json(feature));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { detail } = await makeService().getEvent('us6000u18k', createMockContext());
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(detail?.ground_failure).toEqual({
+      landslide_alert: 'orange',
+      landslide: {
+        aggregate_hazard: 59,
+        hazard_alert: 'orange',
+        hazard_1std: [50.73791641254111, 67.59232008309618],
+        population: 170,
+        population_alert: 'yellow',
+        population_1std: [155.03036125719635, 179.0264399783763],
+      },
+      liquefaction_alert: 'orange',
+      liquefaction: {
+        aggregate_hazard: 850,
+        hazard_alert: 'orange',
+        hazard_1std: [810.0862783499688, 889.6562945243137],
+        population: 30000,
+        population_alert: 'orange',
+        population_1std: [27389.767927527817, 33278.365410562896],
+      },
+    });
+  });
+
+  it('preserves fractional values like 0.091 and zero-exposure green values while omitting "None" 1-std', async () => {
+    const fractional = makeFeature('nc72282711', 6.0);
+    fractional.properties.products = {
+      'ground-failure': [
+        {
+          properties: {
+            'landslide-alert': 'green',
+            'landslide-hazard-alert-value': '0.091',
+            'landslide-hazard-alert-color': 'green',
+            'landslide-hazard-1std': '0.08700392672004692, 0.09468854760369301',
+            'landslide-population-alert-value': '34',
+            'landslide-population-alert-color': 'green',
+            'landslide-population-1std': '25.27436035086122, 43.192850531102856',
+          },
+        },
+      ],
+    };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(fractional)));
+    const fracRes = await makeService().getEvent('nc72282711', createMockContext());
+    expect(fracRes.detail?.ground_failure).toEqual({
+      landslide_alert: 'green',
+      landslide: {
+        aggregate_hazard: 0.091,
+        hazard_alert: 'green',
+        hazard_1std: [0.08700392672004692, 0.09468854760369301],
+        population: 34,
+        population_alert: 'green',
+        population_1std: [25.27436035086122, 43.192850531102856],
+      },
+    });
+    expect(fracRes.detail?.ground_failure).not.toHaveProperty('liquefaction');
+
+    const zeroExposure = makeFeature('us6000ufaf', 5.7);
+    zeroExposure.properties.products = {
+      'ground-failure': [
+        {
+          properties: {
+            'landslide-alert': 'green',
+            'landslide-hazard-alert-value': '0.0',
+            'landslide-hazard-alert-color': 'green',
+            'landslide-hazard-1std': 'None',
+            'landslide-population-alert-value': '0',
+            'landslide-population-alert-color': 'green',
+            'landslide-population-1std': 'None',
+            'liquefaction-alert': 'green',
+            'liquefaction-hazard-alert-value': '0.0',
+            'liquefaction-hazard-alert-color': 'green',
+            'liquefaction-hazard-1std': 'None',
+            'liquefaction-population-alert-value': '0',
+            'liquefaction-population-alert-color': 'green',
+            'liquefaction-population-1std': 'None',
+          },
+        },
+      ],
+    };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(zeroExposure)));
+    const zeroRes = await makeService().getEvent('us6000ufaf', createMockContext());
+    expect(zeroRes.detail?.ground_failure).toEqual({
+      landslide_alert: 'green',
+      landslide: {
+        aggregate_hazard: 0,
+        hazard_alert: 'green',
+        population: 0,
+        population_alert: 'green',
+      },
+      liquefaction_alert: 'green',
+      liquefaction: {
+        aggregate_hazard: 0,
+        hazard_alert: 'green',
+        population: 0,
+        population_alert: 'green',
+      },
+    });
+  });
+
+  it.each(['', 'None', 'NaN, 1', 'Infinity, 1', '1', '1, 2, 3', '1, ', ', 2'])(
+    'omits malformed 1-std interval %j without failing the lookup',
+    async (badInterval) => {
+      const feature = makeFeature('us1', 6.5);
+      feature.properties.products = {
+        'ground-failure': [
+          {
+            properties: {
+              'landslide-hazard-alert-value': '12',
+              'landslide-hazard-1std': badInterval,
+              'landslide-population-1std': badInterval,
+            },
+          },
+        ],
+      };
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(feature)));
+      const { detail } = await makeService().getEvent('us1', createMockContext());
+      expect(detail?.ground_failure).toEqual({
+        landslide: { aggregate_hazard: 12 },
+      });
+    },
+  );
+
+  it('omits ground_failure entirely when no alert or estimate field survives', async () => {
+    const feature = makeFeature('us1', 5.5);
+    feature.properties.products = {
+      'ground-failure': [
+        {
+          properties: {
+            'landslide-hazard-1std': 'None',
+            'liquefaction-population-alert-value': 'not-a-number',
+          },
+        },
+      ],
+    };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(feature)));
+    const result = await makeService().getEvent('us1', createMockContext());
+    expect(result).not.toHaveProperty('detail');
+  });
+});
+
 describe('UsgsService — PAGER alert level is a minimum, not an exact match (issue #31)', () => {
   /**
    * `'minalertlevel=green'` contains `'alertlevel=green'` as a literal substring, so a
@@ -1630,5 +1870,354 @@ describe('UsgsService.getVocabulary — the FDSN vocabulary behind a zero result
     // The second caller's copy now serves everyone.
     expect(await service.getVocabulary(createMockContext(), ample())).toBeDefined();
     expect(urls).toEqual([VOCABULARY_URL, VOCABULARY_URL]);
+  });
+});
+
+describe('UsgsService — timeout-expanding retries (issue #79)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  function serviceWithTimeout(timeoutMs: number): UsgsService {
+    return new UsgsService(
+      {} as AppConfig,
+      {} as StorageService,
+      'https://earthquake.usgs.gov',
+      timeoutMs,
+    );
+  }
+
+  it.each([
+    {
+      name: 'getFeed',
+      run: (svc: UsgsService) => svc.getFeed('all', 'day', createMockContext()),
+      answer: () => geojsonResponse([makeFeature('us1', 5.2)]),
+    },
+    {
+      name: 'searchEvents',
+      run: (svc: UsgsService) => svc.searchEvents({ limit: 10 }, createMockContext()),
+      answer: () => geojsonResponse([makeFeature('us1', 5.2)]),
+    },
+    {
+      name: 'countEvents',
+      run: (svc: UsgsService) => svc.countEvents({ minMagnitude: 4 }, createMockContext()),
+      answer: () => Response.json({ count: 538651, maxAllowed: 20000 }),
+    },
+  ])(
+    '$name expands attempt 2 to remainingMs after a local FetchTimeout',
+    async ({ run, answer }) => {
+      vi.useFakeTimers();
+      const durations: number[] = [];
+      let attempt = 0;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((_url: string, init?: RequestInit) => {
+          attempt += 1;
+          if (attempt === 1) return timedHang(durations, init);
+          return delayedResponse(25_000, answer, init);
+        }),
+      );
+
+      const pending = run(serviceWithTimeout(10_000));
+      await vi.runAllTimersAsync();
+      const result = await pending;
+
+      expect(attempt).toBe(2);
+      expect(durations).toEqual([10_000]);
+      expect(result).toBeDefined();
+    },
+  );
+
+  it('expands attempt 2 after a mid-body stream FetchTimeout', async () => {
+    vi.useFakeTimers();
+    let attempt = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init?: RequestInit) => {
+        attempt += 1;
+        if (attempt === 1) {
+          return Promise.resolve(
+            new Response(
+              new ReadableStream({
+                start(controller) {
+                  controller.enqueue(new TextEncoder().encode('{"type":"FeatureCollection",'));
+                  init?.signal?.addEventListener(
+                    'abort',
+                    () => controller.error(init.signal?.reason),
+                    {
+                      once: true,
+                    },
+                  );
+                },
+              }),
+              { status: 200 },
+            ),
+          );
+        }
+        return delayedResponse(25_000, () => geojsonResponse([makeFeature('us1', 6.1)]), init);
+      }),
+    );
+
+    const pending = serviceWithTimeout(10_000).searchEvents({ limit: 10 }, createMockContext());
+    await vi.runAllTimersAsync();
+    const result = await pending;
+
+    expect(attempt).toBe(2);
+    expect(result.events[0]?.id).toBe('us1');
+  });
+
+  it.each([
+    ['HTTP 504', () => Promise.resolve(new Response('Gateway Timeout', { status: 504 }))],
+    ['HTTP 503', () => Promise.resolve(new Response('Service Unavailable', { status: 503 }))],
+    ['HTTP 408', () => Promise.resolve(new Response('Request Timeout', { status: 408 }))],
+    ['HTTP 425', () => Promise.resolve(new Response('Too Early', { status: 425 }))],
+    ['HTTP 429', () => Promise.resolve(new Response('Too Many Requests', { status: 429 }))],
+    ['HTML body', () => Promise.resolve(new Response('<!DOCTYPE html><html>busy</html>'))],
+    [
+      'dropped connection',
+      () =>
+        Promise.resolve(
+          new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode('{"type":'));
+                controller.error(new TypeError('terminated'));
+              },
+            }),
+          ),
+        ),
+    ],
+    ['network error', () => Promise.reject(new TypeError('fetch failed'))],
+  ])('keeps the per-attempt cap on retry after %s', async (_label, firstFailure) => {
+    vi.useFakeTimers();
+    const hungDurations: number[] = [];
+    let attempt = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init?: RequestInit) => {
+        attempt += 1;
+        if (attempt === 1) return firstFailure();
+        if (attempt === 2) return timedHang(hungDurations, init);
+        return Promise.resolve(geojsonResponse([makeFeature('us1', 5)]));
+      }),
+    );
+
+    const pending = serviceWithTimeout(10_000).searchEvents({ limit: 10 }, createMockContext());
+    await vi.runAllTimersAsync();
+    const result = await pending;
+
+    expect(attempt).toBe(3);
+    // Attempt 2 followed a non-FetchTimeout failure, so it stayed capped at 10,000 ms.
+    expect(hungDurations).toEqual([10_000]);
+    expect(result.count).toBe(1);
+  });
+
+  it.each([
+    ['HTTP 504', () => Promise.resolve(new Response('Gateway Timeout', { status: 504 }))],
+    ['HTTP 503', () => Promise.resolve(new Response('Service Unavailable', { status: 503 }))],
+  ])(
+    'resets timeout expansion when %s follows an earlier FetchTimeout, then re-expands on a later timeout',
+    async (_label, secondFailure) => {
+      vi.useFakeTimers();
+      const hungDurations: number[] = [];
+      let attempt = 0;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((_url: string, init?: RequestInit) => {
+          attempt += 1;
+          if (attempt === 1) return timedHang(hungDurations, init);
+          if (attempt === 2) return secondFailure();
+          if (attempt === 3) return timedHang(hungDurations, init);
+          return delayedResponse(18_000, () => geojsonResponse([makeFeature('us1', 7.2)]), init);
+        }),
+      );
+
+      const pending = serviceWithTimeout(10_000).searchEvents({ limit: 10 }, createMockContext());
+      await vi.runAllTimersAsync();
+      const result = await pending;
+
+      expect(attempt).toBe(4);
+      // Both attempt 1 and attempt 3 (after 504/503 reset) capped at 10,000 ms; attempt 4 expanded and succeeded at 18,000 ms.
+      expect(hungDurations).toEqual([10_000, 10_000]);
+      expect(result.events[0]?.id).toBe('us1');
+    },
+  );
+
+  it('finishes a permanently hung upstream in 2 attempts at CALL_DEADLINE_MS under default 10s timeout', async () => {
+    vi.useFakeTimers();
+    const started = Date.now();
+    const durations: number[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init?: RequestInit) => timedHang(durations, init)),
+    );
+
+    const pending = serviceWithTimeout(10_000)
+      .searchEvents({ limit: 10 }, createMockContext())
+      .catch((e: unknown) => e);
+    await vi.runAllTimersAsync();
+    const err = await pending;
+
+    expect(Date.now() - started).toBeLessThanOrEqual(CALL_DEADLINE_MS);
+    expect(durations).toHaveLength(2);
+    expect(durations[0]).toBe(10_000);
+    expect(durations[1]).toBeGreaterThan(35_000);
+    expect(err).toMatchObject({
+      code: JsonRpcErrorCode.Timeout,
+      data: {
+        reason: 'retry_deadline_exceeded',
+        deadlineMs: CALL_DEADLINE_MS,
+        retryAttempts: 2,
+      },
+    });
+  });
+
+  it.each([50_000, 60_000])(
+    'expires in 1 attempt at CALL_DEADLINE_MS when REQUEST_TIMEOUT_MS (%s) >= deadlineMs',
+    async (timeoutMs) => {
+      vi.useFakeTimers();
+      const started = Date.now();
+      const durations: number[] = [];
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((_url: string, init?: RequestInit) => timedHang(durations, init)),
+      );
+
+      const pending = serviceWithTimeout(timeoutMs)
+        .searchEvents({ limit: 10 }, createMockContext())
+        .catch((e: unknown) => e);
+      await vi.runAllTimersAsync();
+      const err = await pending;
+
+      expect(Date.now() - started).toBeLessThanOrEqual(CALL_DEADLINE_MS);
+      expect(durations).toEqual([CALL_DEADLINE_MS]);
+      expect(err).toMatchObject({
+        code: JsonRpcErrorCode.Timeout,
+        data: {
+          reason: 'retry_deadline_exceeded',
+          deadlineMs: CALL_DEADLINE_MS,
+          retryAttempts: 1,
+        },
+      });
+    },
+  );
+
+  it('degrades the follow-up count to countUnavailable when little deadline remains after a slow search retry', async () => {
+    vi.useFakeTimers();
+    const started = Date.now();
+    let searchAttempts = 0;
+    let countAttempts = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        if (url.pathname.endsWith('/count')) {
+          countAttempts += 1;
+          return hang(url, init);
+        }
+        searchAttempts += 1;
+        if (searchAttempts === 1) return hang(url, init);
+        return delayedResponse(
+          35_000,
+          () => geojsonResponse([makeFeature('us1', 9.5), makeFeature('us2', 9.2)]),
+          init,
+        );
+      }),
+    );
+
+    const pending = serviceWithTimeout(10_000).searchEvents({ limit: 2 }, createMockContext());
+    await vi.runAllTimersAsync();
+    const result = await pending;
+
+    expect(Date.now() - started).toBeLessThanOrEqual(CALL_DEADLINE_MS);
+    expect(searchAttempts).toBe(2);
+    expect(countAttempts).toBe(1);
+    expect(result.count).toBe(2);
+    expect(result.totalCount).toBeUndefined();
+    expect(result.countUnavailable).toBe(true);
+  });
+
+  it('keeps single-event getEvent capped at REQUEST_TIMEOUT_MS across retries (non-goal)', async () => {
+    vi.useFakeTimers();
+    const durations: number[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init?: RequestInit) => timedHang(durations, init)),
+    );
+
+    const pending = serviceWithTimeout(10_000)
+      .getEvent('us1', createMockContext())
+      .catch((e: unknown) => e);
+    await vi.runAllTimersAsync();
+    await pending;
+
+    // Attempt 1..3 each time out at 10s, attempt 4 is capped by the remaining ~13s of the 50s deadline.
+    expect(durations.slice(0, 3)).toEqual([10_000, 10_000, 10_000]);
+  });
+});
+
+describe('UsgsService.getEvent — losspager version_updated and alias superseded lookup (issue #86)', () => {
+  it('emits detail.losspager.version_updated when updateTime is finite and omits it when absent', async () => {
+    const withTime = makeFeature('us1', 7.0);
+    withTime.properties.products = {
+      losspager: [{ updateTime: 1786368203447, properties: { alertlevel: 'orange' } }],
+    };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(withTime)));
+    const resWith = await makeService().getEvent('us1', createMockContext());
+    expect(resWith.detail?.losspager).toEqual({
+      alert_level: 'orange',
+      version_updated: '2026-08-10T13:23:23.447Z',
+    });
+
+    const withoutTime = makeFeature('us2', 7.0);
+    withoutTime.properties.products = {
+      losspager: [{ properties: { alertlevel: 'orange' } }],
+    };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(withoutTime)));
+    const resWithout = await makeService().getEvent('us2', createMockContext());
+    expect(resWithout.detail?.losspager).toEqual({ alert_level: 'orange' });
+    expect(resWithout.detail?.losspager).not.toHaveProperty('version_updated');
+  });
+
+  it('fetches includesuperseded=true using the resolved canonical event ID when looked up by an alias', async () => {
+    const requestedUrls: string[] = [];
+    const base = makeFeature('ci38457511', 7.1);
+    base.properties.ids = ',ci38457511,us70004bn0,';
+    base.properties.products = {
+      losspager: [
+        { updateTime: 1562429005114, status: 'UPDATE', properties: { alertlevel: 'yellow' } },
+      ],
+    };
+    const superseded = structuredClone(base);
+    superseded.properties.products = {
+      losspager: [
+        { updateTime: 1562429005114, status: 'UPDATE', properties: { alertlevel: 'yellow' } },
+        { updateTime: 1562384214984, status: 'UPDATE', properties: { alertlevel: 'pending' } },
+        { updateTime: 1562384509487, status: 'UPDATE', properties: { alertlevel: 'red' } },
+      ],
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        const href = input instanceof Request ? input.url : String(input);
+        requestedUrls.push(href);
+        const url = new URL(href);
+        return Response.json(
+          url.searchParams.get('includesuperseded') === 'true' ? superseded : base,
+        );
+      }),
+    );
+
+    const res = await makeService().getEvent('us70004bn0', createMockContext(), ['pager'], 'all');
+    expect(requestedUrls).toEqual([
+      'https://earthquake.usgs.gov/fdsnws/event/1/query?eventid=us70004bn0&format=geojson',
+      'https://earthquake.usgs.gov/fdsnws/event/1/query?eventid=ci38457511&format=geojson&includesuperseded=true',
+    ]);
+    expect(res.pager_versions).toEqual([
+      { version_updated: '2019-07-06T03:36:54.984Z', alert_level: 'pending' },
+      { version_updated: '2019-07-06T03:41:49.487Z', alert_level: 'red' },
+      { version_updated: '2019-07-06T16:03:25.114Z', alert_level: 'yellow' },
+    ]);
   });
 });

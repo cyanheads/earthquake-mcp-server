@@ -19,6 +19,7 @@ import {
   malformedResponse,
   parseJsonBody,
   readResponseText,
+  withTimeoutExpansion,
 } from '../upstream-call.js';
 import type {
   EarthquakeEvent,
@@ -244,16 +245,11 @@ export class EmscService {
     const deadline = Date.now() + CALL_DEADLINE_MS;
 
     const result = await withRetry(
-      async ({ signal, remainingMs }) => {
-        const response = await fetchWithTimeout(
-          url,
-          Math.min(this.timeoutMs, remainingMs),
-          reqCtx,
-          {
-            signal,
-            headers: { Accept: 'application/json' },
-          },
-        );
+      withTimeoutExpansion(this.timeoutMs, async ({ signal, timeoutMs }) => {
+        const response = await fetchWithTimeout(url, timeoutMs, reqCtx, {
+          signal,
+          headers: { Accept: 'application/json' },
+        });
 
         // fetchWithTimeout throws a status-mapped McpError on any non-2xx before
         // returning, so a Response here is always 2xx.
@@ -276,7 +272,7 @@ export class EmscService {
           events,
           count: events.length,
         };
-      },
+      }),
       {
         operation: 'EmscService.searchEvents',
         deadlineMs: CALL_DEADLINE_MS,
@@ -390,16 +386,11 @@ export class EmscService {
     const reqCtx = makeReqCtx('EmscService.countEvents', ctx);
 
     return withRetry(
-      async ({ signal, remainingMs }) => {
-        const response = await fetchWithTimeout(
-          url,
-          Math.min(this.timeoutMs, remainingMs),
-          reqCtx,
-          {
-            signal,
-            headers: { Accept: 'application/json' },
-          },
-        );
+      withTimeoutExpansion(this.timeoutMs, async ({ signal, timeoutMs }) => {
+        const response = await fetchWithTimeout(url, timeoutMs, reqCtx, {
+          signal,
+          headers: { Accept: 'application/json' },
+        });
 
         // fetchWithTimeout throws a status-mapped McpError on any non-2xx before
         // returning, so a Response here is always 2xx.
@@ -415,7 +406,7 @@ export class EmscService {
           maxAllowed: null, // EMSC count endpoint does not return maxAllowed
           exceedsLimit: data.count > EMSC_LIMIT,
         };
-      },
+      }),
       {
         operation: 'EmscService.countEvents',
         deadlineMs,

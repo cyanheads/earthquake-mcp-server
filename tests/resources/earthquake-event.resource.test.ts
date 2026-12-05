@@ -170,6 +170,32 @@ describe('earthquakeEventResource — include groups stay off the resource (issu
 
     expect(urls).toHaveLength(1);
     expect(Object.keys(result as object)).toEqual(['event', 'detail']);
+    expect(result.detail?.losspager).toEqual({
+      alert_level: 'orange',
+      version_updated: '2026-11-03T16:39:48.986Z',
+      report_url:
+        'https://earthquake.usgs.gov/product/losspager/us6000u18k/us/1793723988986/onepager.pdf',
+    });
+    expect(result.detail?.ground_failure).toEqual({
+      landslide_alert: 'orange',
+      landslide: {
+        aggregate_hazard: 56,
+        hazard_alert: 'orange',
+        hazard_1std: [52.88022258612495, 59.83431358786954],
+        population: 200,
+        population_alert: 'yellow',
+        population_1std: [181.65789274669797, 225.895023246377],
+      },
+      liquefaction_alert: 'orange',
+      liquefaction: {
+        aggregate_hazard: 880,
+        hazard_alert: 'orange',
+        hazard_1std: [837.404877472123, 927.9112500600816],
+        population: 49000,
+        population_alert: 'orange',
+        population_1std: [44984.44954486629, 53138.377109414636],
+      },
+    });
     expect(earthquakeEventResource.output!.parse(result)).toEqual(result);
   });
 });

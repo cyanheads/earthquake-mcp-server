@@ -32,6 +32,7 @@ import { earthquakeSearchEvents } from '@/mcp-server/tools/definitions/earthquak
 import { initEmscService } from '@/services/emsc/emsc-service.js';
 import { CALL_DEADLINE_MS } from '@/services/upstream-call.js';
 import * as usgsModule from '@/services/usgs/usgs-service.js';
+import { delayedResponse, hang } from '../helpers/usgs-fetch-stub.js';
 
 /** What `fetchWithTimeout` raises on a deadline overrun, as the services see it. */
 const upstreamTimeout = () =>
@@ -218,18 +219,7 @@ describe('earthquake_count_events — a hung upstream with a long per-attempt ti
     async (source) => {
       vi.useFakeTimers();
       const started = Date.now();
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(
-          (_url: string, init?: RequestInit) =>
-            new Promise<Response>((_resolve, reject) => {
-              const fail = () =>
-                reject(init?.signal?.reason ?? new DOMException('Aborted', 'AbortError'));
-              if (init?.signal?.aborted) fail();
-              else init?.signal?.addEventListener('abort', fail, { once: true });
-            }),
-        ),
-      );
+      vi.stubGlobal('fetch', vi.fn(hang));
 
       const pending = runToolContract(earthquakeCountEvents, { source, min_magnitude: 5 });
       await vi.runAllTimersAsync();
@@ -248,4 +238,190 @@ describe('earthquake_count_events — a hung upstream with a long per-attempt ti
       });
     },
   );
+});
+
+describe('timeout-expanding retries through tool contracts (issue #79)', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    usgsModule.initUsgsService(
+      {} as AppConfig,
+      createInMemoryStorage(),
+      'https://usgs.test',
+      10_000,
+    );
+    initEmscService({} as AppConfig, createInMemoryStorage(), 'https://emsc.test', 10_000);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it.each(['usgs', 'emsc'] as const)(
+    '%s search succeeds on expanded attempt 2 and degrades follow-up count to countUnavailable on both surfaces',
+    async (source) => {
+      vi.useFakeTimers();
+      const started = Date.now();
+      let queryCalls = 0;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((input: string | URL | Request, init?: RequestInit) => {
+          const url = new URL(input instanceof Request ? input.url : String(input));
+          if (url.pathname.endsWith('/count')) return hang(url, init);
+          queryCalls += 1;
+          if (queryCalls === 1) return hang(url, init);
+          return delayedResponse(
+            35_000,
+            () => {
+              const features =
+                source === 'usgs'
+                  ? [
+                      {
+                        type: 'Feature',
+                        id: 'official19600522191120_30',
+                        geometry: { type: 'Point', coordinates: [-73.407, -38.143, 25] },
+                        properties: {
+                          mag: 9.5,
+                          magType: 'mw',
+                          place: '1960 Great Chilean Earthquake',
+                          time: -303281320000,
+                          updated: 1700000000000,
+                          status: 'reviewed',
+                          tsunami: 1,
+                          title: 'M 9.5 - 1960 Great Chilean Earthquake',
+                        },
+                      },
+                    ]
+                  : [
+                      {
+                        type: 'Feature',
+                        id: '20260601_0000001',
+                        geometry: { type: 'Point', coordinates: [28.2, 38.4, 10] },
+                        properties: {
+                          unid: '20260601_0000001',
+                          mag: 6.5,
+                          magtype: 'mw',
+                          flynn_region: 'WESTERN TURKEY',
+                          time: '2026-06-01T00:00:00.000Z',
+                          lastupdate: '2026-06-01T00:10:00.000Z',
+                        },
+                      },
+                    ];
+              return Response.json({ type: 'FeatureCollection', features });
+            },
+            init,
+          );
+        }),
+      );
+
+      const pending = runToolContract(earthquakeSearchEvents, {
+        source,
+        start_time: '1900-01-01',
+        end_time: '2026-01-01',
+        min_magnitude: 4,
+        order_by: 'magnitude',
+        limit: 1,
+      });
+      await vi.runAllTimersAsync();
+      const result = await pending;
+
+      expect(Date.now() - started).toBeLessThanOrEqual(CALL_DEADLINE_MS);
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        count: 1,
+        source,
+        countUnavailable: true,
+        truncated: true,
+        nextOffset: 2,
+      });
+      const text = JSON.stringify(result.content);
+      expect(text).toContain(
+        source === 'usgs' ? '1960 Great Chilean Earthquake' : 'WESTERN TURKEY',
+      );
+      expect(text).toContain('Total match count unavailable');
+    },
+  );
+
+  it.each([
+    {
+      label: 'earthquake_search_events (usgs)',
+      run: () => runToolContract(earthquakeSearchEvents, { source: 'usgs', min_magnitude: 5 }),
+      reason: 'source_timeout',
+      op: 'UsgsService.searchEvents',
+      errors: earthquakeSearchEvents.errors,
+    },
+    {
+      label: 'earthquake_search_events (emsc)',
+      run: () => runToolContract(earthquakeSearchEvents, { source: 'emsc', min_magnitude: 5 }),
+      reason: 'source_timeout',
+      op: 'EmscService.searchEvents',
+      errors: earthquakeSearchEvents.errors,
+    },
+    {
+      label: 'earthquake_get_feed',
+      run: () => runToolContract(earthquakeGetFeed, { magnitude_tier: 'all', time_window: 'day' }),
+      reason: 'feed_timeout',
+      op: 'UsgsService.getFeed',
+      errors: earthquakeGetFeed.errors,
+    },
+  ])(
+    '$label finishes a hung upstream in 2 attempts at 50 s under default 10 s timeout',
+    async ({ run, reason, op, errors }) => {
+      vi.useFakeTimers();
+      const started = Date.now();
+      const fetchSpy = vi.fn(hang);
+      vi.stubGlobal('fetch', fetchSpy);
+
+      const pending = run();
+      await vi.runAllTimersAsync();
+      const result = await pending;
+
+      expect(Date.now() - started).toBeLessThanOrEqual(CALL_DEADLINE_MS);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        error: {
+          code: JsonRpcErrorCode.Timeout,
+          message: `${op} exceeded its 50000ms retry deadline after 2 attempts.`,
+          data: {
+            reason,
+            recovery: { hint: contractRecovery(errors, reason) },
+          },
+        },
+      });
+      const text = result.content.map((block) => ('text' in block ? block.text : '')).join('\n');
+      expect(text).toContain(contractRecovery(errors, reason));
+    },
+  );
+
+  it('earthquake_count_events expires in 1 attempt when REQUEST_TIMEOUT_MS >= CALL_DEADLINE_MS', async () => {
+    usgsModule.initUsgsService(
+      {} as AppConfig,
+      createInMemoryStorage(),
+      'https://usgs.test',
+      60_000,
+    );
+    vi.useFakeTimers();
+    const started = Date.now();
+    const fetchSpy = vi.fn(hang);
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const pending = runToolContract(earthquakeCountEvents, { source: 'usgs', min_magnitude: 5 });
+    await vi.runAllTimersAsync();
+    const result = await pending;
+
+    expect(Date.now() - started).toBeLessThanOrEqual(CALL_DEADLINE_MS);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        code: JsonRpcErrorCode.Timeout,
+        message: 'UsgsService.countEvents exceeded its 50000ms retry deadline after 1 attempt.',
+        data: {
+          reason: 'source_timeout',
+          recovery: { hint: contractRecovery(earthquakeCountEvents.errors, 'source_timeout') },
+        },
+      },
+    });
+  });
 });

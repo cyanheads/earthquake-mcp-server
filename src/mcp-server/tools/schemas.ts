@@ -107,6 +107,46 @@ const NodalPlaneSchema = z.object({
     .describe('Slip direction, degrees (-180..180): ~90 reverse, ~-90 normal, ~0/180 strike-slip.'),
 });
 
+/** Per-hazard aggregate hazard and population exposure estimates from a `ground-failure` product. */
+const GroundFailureHazardSchema = z.object({
+  aggregate_hazard: z
+    .number()
+    .optional()
+    .describe(
+      'Modeled aggregate hazard metric for this hazard (area-weighted probability index; 0 when no hazard area is modeled).',
+    ),
+  hazard_alert: z
+    .string()
+    .optional()
+    .describe(
+      'Alert color for the aggregate hazard estimate — "green", "yellow", "orange", or "red".',
+    ),
+  hazard_1std: z
+    .tuple([z.number(), z.number()])
+    .optional()
+    .describe(
+      'One-standard-deviation [low, high] range for aggregate_hazard; absent when USGS reports "None" or omits it.',
+    ),
+  population: z
+    .number()
+    .optional()
+    .describe('Estimated population exposed to this hazard; 0 when no exposure is modeled.'),
+  population_alert: z
+    .string()
+    .optional()
+    .describe(
+      'Alert color for the population exposure estimate — "green", "yellow", "orange", or "red".',
+    ),
+  population_1std: z
+    .tuple([z.number(), z.number()])
+    .optional()
+    .describe(
+      'One-standard-deviation [low, high] range for population; absent when USGS reports "None" or omits it.',
+    ),
+});
+
+type GroundFailureHazardOutput = z.infer<typeof GroundFailureHazardSchema>;
+
 /**
  * Curated projection of the analysis products USGS attaches to a single-event
  * response. Every group is optional and omitted when no projected field is
@@ -119,6 +159,10 @@ export const EarthquakeDetailSchema = z.object({
         .string()
         .optional()
         .describe('PAGER impact alert level — "green", "yellow", "orange", or "red".'),
+      version_updated: z
+        .string()
+        .optional()
+        .describe('ISO 8601 UTC timestamp when USGS published this PAGER version.'),
       report_url: z
         .string()
         .optional()
@@ -126,7 +170,7 @@ export const EarthquakeDetailSchema = z.object({
     })
     .optional()
     .describe(
-      'PAGER alert and report link. The fatality and economic-loss brackets behind the alert, and population exposure, come from the pager include group of earthquake_get_event. Absent without projected fields.',
+      'PAGER alert, version timestamp, and report link. The fatality and economic-loss brackets behind the alert, and population exposure, come from the pager include group of earthquake_get_event. Absent without projected fields.',
     ),
   shakemap: z
     .object({
@@ -199,14 +243,26 @@ export const EarthquakeDetailSchema = z.object({
       landslide_alert: z
         .string()
         .optional()
-        .describe('Landslide hazard alert level — "green", "yellow", "orange", or "red".'),
+        .describe(
+          'Overall landslide alert level — "green", "yellow", "orange", or "red" (higher of hazard and population alerts).',
+        ),
+      landslide: GroundFailureHazardSchema.optional().describe(
+        'Landslide aggregate hazard and population exposure estimates behind landslide_alert; absent when no estimate fields are published.',
+      ),
       liquefaction_alert: z
         .string()
         .optional()
-        .describe('Liquefaction hazard alert level — "green", "yellow", "orange", or "red".'),
+        .describe(
+          'Overall liquefaction alert level — "green", "yellow", "orange", or "red" (higher of hazard and population alerts).',
+        ),
+      liquefaction: GroundFailureHazardSchema.optional().describe(
+        'Liquefaction aggregate hazard and population exposure estimates behind liquefaction_alert; absent when no estimate fields are published.',
+      ),
     })
     .optional()
-    .describe('Secondary-hazard alert levels. Absent without projected fields.'),
+    .describe(
+      'Secondary-hazard (landslide and liquefaction) alert levels and underlying hazard and population estimates. Absent without projected fields.',
+    ),
   origin: z
     .object({
       azimuthal_gap_deg: z
@@ -283,6 +339,40 @@ function link(url: string): string {
   return /[\r\n\0]/.test(url) ? literalText(JSON.stringify(url)) : markdownLink(url, url);
 }
 
+/** Render one ground-failure hazard's overall alert and underlying hazard/population estimates. */
+function formatGroundFailureHazard(
+  label: string,
+  alert: string | undefined,
+  estimate: GroundFailureHazardOutput | undefined,
+): string {
+  const head = `${label} alert: ${detailValue(alert)}`;
+  if (!estimate) return head;
+  const hazardParts: string[] = [];
+  if (estimate.aggregate_hazard !== undefined) {
+    hazardParts.push(`aggregate hazard: ${estimate.aggregate_hazard}`);
+  }
+  if (estimate.hazard_alert !== undefined) {
+    hazardParts.push(`hazard alert: ${literalText(estimate.hazard_alert)}`);
+  }
+  if (estimate.hazard_1std !== undefined) {
+    hazardParts.push(`hazard 1-std: ${estimate.hazard_1std[0]} to ${estimate.hazard_1std[1]}`);
+  }
+  const popParts: string[] = [];
+  if (estimate.population !== undefined) {
+    popParts.push(`population: ${estimate.population}`);
+  }
+  if (estimate.population_alert !== undefined) {
+    popParts.push(`population alert: ${literalText(estimate.population_alert)}`);
+  }
+  if (estimate.population_1std !== undefined) {
+    popParts.push(
+      `population 1-std: ${estimate.population_1std[0]} to ${estimate.population_1std[1]}`,
+    );
+  }
+  const sections = [hazardParts.join(', '), popParts.join(', ')].filter((part) => part.length > 0);
+  return sections.length > 0 ? `${head} (${sections.join('; ')})` : head;
+}
+
 /**
  * Render the product projection as markdown lines. Renders every schema field for
  * format-parity, and says so plainly when a group is absent rather than implying zero.
@@ -300,6 +390,7 @@ export function formatEventDetail(detail: EarthquakeDetailOutput | undefined): s
   if (pager) {
     lines.push(
       `**PAGER:** Alert level: ${detailValue(pager.alert_level)}` +
+        (pager.version_updated ? ` | Updated: ${literalText(pager.version_updated)}` : '') +
         (pager.report_url ? ` | Report: ${link(pager.report_url)}` : ''),
     );
   }
@@ -370,8 +461,8 @@ export function formatEventDetail(detail: EarthquakeDetailOutput | undefined): s
   const failure = detail.ground_failure;
   if (failure) {
     lines.push(
-      `**Ground failure:** Landslide alert: ${detailValue(failure.landslide_alert)} | ` +
-        `Liquefaction alert: ${detailValue(failure.liquefaction_alert)}`,
+      `**Ground failure:** ${formatGroundFailureHazard('Landslide', failure.landslide_alert, failure.landslide)} | ` +
+        `${formatGroundFailureHazard('Liquefaction', failure.liquefaction_alert, failure.liquefaction)}`,
     );
   }
 
@@ -614,6 +705,16 @@ const pagerEstimateSchema = (unit: string) =>
 
 /** USGS PAGER loss estimates and population exposure. */
 export const PagerEstimatesSchema = z.object({
+  version_updated: z
+    .string()
+    .optional()
+    .describe('ISO 8601 UTC timestamp when USGS published this PAGER version.'),
+  alert_level: z
+    .string()
+    .optional()
+    .describe(
+      'Overall PAGER alert level published on this version — "green", "yellow", "orange", or "red". Absent when unpublished.',
+    ),
   fatality: pagerEstimateSchema('deaths').describe('Estimated shaking-related fatalities.'),
   economic: pagerEstimateSchema('millions of USD').describe('Estimated economic losses.'),
   impact: z
@@ -654,6 +755,53 @@ export const PagerEstimatesSchema = z.object({
     .describe('Estimated population exposed to each shaking intensity.'),
 });
 
+/** One published PAGER version summary in the chronological version timeline. */
+export const PagerVersionSummarySchema = z
+  .object({
+    version_updated: z
+      .string()
+      .optional()
+      .describe('ISO 8601 UTC timestamp when USGS published this PAGER version.'),
+    alert_level: z
+      .string()
+      .optional()
+      .describe(
+        'PAGER alert level published on this version — "pending", "green", "yellow", "orange", or "red". Absent when unpublished.',
+      ),
+  })
+  .describe('One PAGER version in chronological order.');
+
+/** Chronological PAGER version history (oldest first), returned when `pager_version` is `"all"`. */
+export const PagerVersionsSchema = z.array(PagerVersionSummarySchema);
+
+/** One place intensity row from a USGS DYFI `cdi_zip.txt` file. */
+const DyfiPlaceSchema = z
+  .object({
+    place: z
+      .string()
+      .describe('Formatted place label ("City, Region, Country" or "City, State ZIP").'),
+    cdi: z.number().describe('Community Decimal Intensity (0–12) for this place.'),
+    responses: z.number().describe('Number of DYFI felt reports from this place.'),
+    distance_km: z.number().describe('Hypocentral distance from the earthquake, in kilometers.'),
+    latitude: z.number().describe('Place latitude in decimal degrees.'),
+    longitude: z.number().describe('Place longitude in decimal degrees.'),
+    std_dev: z
+      .number()
+      .optional()
+      .describe('Standard deviation of the CDI estimate; absent when unpublished.'),
+    suspect: z
+      .literal(true)
+      .optional()
+      .describe('True when USGS flagged the row as suspect; absent when not flagged.'),
+  })
+  .describe('One DYFI intensity row.');
+
+/** Per-place DYFI intensities from `cdi_zip.txt`, sorted by CDI descending. */
+export const DyfiPlacesSchema = z.object({
+  place_count: z.number().describe('Total number of places in this table.'),
+  places: z.array(DyfiPlaceSchema).describe('Every place row, sorted by CDI descending.'),
+});
+
 /** A requested include group the response does not carry. */
 export const UnavailableIncludeSchema = z
   .object({
@@ -671,15 +819,19 @@ type EventMagnitude = z.infer<typeof EventMagnitudeSchema>;
 type EventArrival = z.infer<typeof EventArrivalSchema>;
 type AftershockForecastOutput = z.infer<typeof AftershockForecastSchema>;
 type PagerEstimatesOutput = z.infer<typeof PagerEstimatesSchema>;
+type PagerVersionSummaryOutput = z.infer<typeof PagerVersionSummarySchema>;
+type DyfiPlacesOutput = z.infer<typeof DyfiPlacesSchema>;
 type UnavailableInclude = z.infer<typeof UnavailableIncludeSchema>;
 
 /** The include groups of an event lookup, as `format()` receives them. */
 interface EventIncludesOutput {
   aftershock_forecast?: AftershockForecastOutput | undefined;
   arrivals?: EventArrival[] | undefined;
+  dyfi_places?: DyfiPlacesOutput | undefined;
   magnitudes?: EventMagnitude[] | undefined;
   origins?: EventOrigin[] | undefined;
   pager?: PagerEstimatesOutput | undefined;
+  pager_versions?: PagerVersionSummaryOutput[] | undefined;
   unavailable_includes?: UnavailableInclude[] | undefined;
 }
 
@@ -843,14 +995,21 @@ export function formatEventIncludes(result: EventIncludesOutput): string[] {
   if (pager) {
     lines.push('', '### PAGER loss estimates');
     if (
+      needsJson(pager.version_updated) ||
+      needsJson(pager.alert_level) ||
       pager.fatality.bins.some((bin) => needsJson(bin.color)) ||
       pager.economic.bins.some((bin) => needsJson(bin.color)) ||
       pager.exposure.countries.some((row) => needsJson(row.country_code))
     ) {
       lines.push(...jsonBlock(pager));
     } else {
+      const pagerMeta = segments([
+        ['Alert level', pager.alert_level],
+        ['Version updated', pager.version_updated],
+      ]);
       const { mmi, population, countries } = pager.exposure;
       lines.push(
+        ...(pagerMeta ? [pagerMeta] : []),
         `Fatality alert: ${detailValue(pager.fatality.level)} | Economic alert: ${detailValue(pager.economic.level)}`,
         ...(pager.impact ?? []).map((statement) => `- ${literalText(statement)}`),
         ...formatPagerBins('Fatalities (deaths)', pager.fatality),
@@ -868,6 +1027,58 @@ export function formatEventIncludes(result: EventIncludesOutput): string[] {
         }),
       );
       if (countries.length === 0) lines.push('', '_PAGER lists no country rows._');
+    }
+  }
+
+  const pagerVersions = result.pager_versions;
+  if (pagerVersions) {
+    lines.push('', `### PAGER version history (${pagerVersions.length}, oldest first)`);
+    if (pagerVersions.length === 0) {
+      lines.push('_No PAGER versions are listed._');
+    } else if (
+      pagerVersions.some(
+        (entry) => needsJson(entry.version_updated) || needsJson(entry.alert_level),
+      )
+    ) {
+      lines.push(...jsonBlock(pagerVersions));
+    } else {
+      lines.push(
+        '| Version updated (UTC) | Alert level |',
+        '|---|---|',
+        ...pagerVersions.map(
+          (entry) => `| ${[entry.version_updated, entry.alert_level].map(cell).join(' | ')} |`,
+        ),
+      );
+    }
+  }
+
+  const dyfiPlaces = result.dyfi_places;
+  if (dyfiPlaces) {
+    lines.push('', `### DYFI intensities by place (${dyfiPlaces.place_count}, highest CDI first)`);
+    if (dyfiPlaces.places.length === 0) {
+      lines.push('_The DYFI file lists no place rows._');
+    } else if (dyfiPlaces.places.some((row) => needsJson(row.place))) {
+      lines.push(...jsonBlock(dyfiPlaces));
+    } else {
+      lines.push(
+        '| Place | CDI | Responses | Distance (km) | Latitude | Longitude | Std dev | Suspect |',
+        '|---|---|---|---|---|---|---|---|',
+        ...dyfiPlaces.places.map(
+          (row) =>
+            `| ${[
+              row.place,
+              row.cdi,
+              row.responses,
+              row.distance_km,
+              row.latitude,
+              row.longitude,
+              row.std_dev,
+              row.suspect === undefined ? undefined : String(row.suspect),
+            ]
+              .map(cell)
+              .join(' | ')} |`,
+        ),
+      );
     }
   }
 

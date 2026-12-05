@@ -6,7 +6,12 @@
 
 import { z } from '@cyanheads/mcp-ts-core';
 import { maybe, num } from './product-fields.js';
-import type { PagerEstimates } from './types.js';
+import type {
+  PagerEstimates,
+  PagerVersionSummary,
+  UsgsLossPagerProperties,
+  UsgsProduct,
+} from './types.js';
 
 /**
  * The `losspager` content files the group reads. Every product that publishes them
@@ -83,17 +88,80 @@ function projectAlert(alert: z.infer<typeof RawAlertSchema>): PagerEstimates['fa
   };
 }
 
+/** Convert a finite epoch-ms `updateTime` to ISO 8601 UTC; absent or invalid yields undefined. */
+export function productUpdateTimeIso(updateTime: number | undefined): string | undefined {
+  if (typeof updateTime !== 'number' || !Number.isFinite(updateTime)) return;
+  const date = new Date(updateTime);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
+}
+
+/** Nonblank trimmed `properties.alertlevel` on a `losspager` product. */
+export function productAlertLevel(
+  product: UsgsProduct<UsgsLossPagerProperties> | undefined,
+): string | undefined {
+  const raw = product?.properties?.alertlevel?.trim();
+  return raw && raw.length > 0 ? raw : undefined;
+}
+
+/**
+ * Filter out `DELETE` `losspager` entries and sort chronologically by `updateTime`
+ * ascending. Entries missing a finite `updateTime` sort last in upstream order.
+ */
+export function sortPagerProducts(
+  products: readonly UsgsProduct<UsgsLossPagerProperties>[] | undefined,
+): UsgsProduct<UsgsLossPagerProperties>[] {
+  const live = (products ?? []).filter(
+    (product) => product.status?.trim().toUpperCase() !== 'DELETE',
+  );
+  return live.toSorted((a, b) => {
+    const aTime =
+      typeof a.updateTime === 'number' && Number.isFinite(a.updateTime) ? a.updateTime : undefined;
+    const bTime =
+      typeof b.updateTime === 'number' && Number.isFinite(b.updateTime) ? b.updateTime : undefined;
+    if (aTime === undefined && bTime === undefined) return 0;
+    if (aTime === undefined) return 1;
+    if (bTime === undefined) return -1;
+    return aTime - bTime;
+  });
+}
+
+/** Earliest live `losspager` product with a nonblank alert level other than `"pending"`. */
+export function selectFirstPublishedPager(
+  sortedProducts: readonly UsgsProduct<UsgsLossPagerProperties>[],
+): UsgsProduct<UsgsLossPagerProperties> | undefined {
+  return sortedProducts.find((product) => {
+    const level = productAlertLevel(product);
+    return level !== undefined && level.toLowerCase() !== 'pending';
+  });
+}
+
+/** Project sorted live `losspager` products into chronological version summaries. */
+export function projectPagerVersions(
+  sortedProducts: readonly UsgsProduct<UsgsLossPagerProperties>[],
+): PagerVersionSummary[] {
+  return sortedProducts.map((product) => ({
+    ...maybe('version_updated', productUpdateTimeIso(product.updateTime)),
+    ...maybe('alert_level', productAlertLevel(product)),
+  }));
+}
+
 /**
  * Parse the PAGER content files into both alerts with every bracket, the impact
  * statements, and every exposure row, all in upstream order. `comments` is the text of
  * `json/comments.json` when the product lists it. Throws when a file is not JSON or
  * lacks a field the projection requires.
  */
-export function projectPagerEstimates(files: {
-  alerts: string;
-  exposures: string;
-  comments?: string | undefined;
-}): PagerEstimates {
+export function projectPagerEstimates(
+  files: {
+    alerts: string;
+    exposures: string;
+    comments?: string | undefined;
+  },
+  meta?: {
+    alertLevel?: string | undefined;
+    versionUpdated?: string | undefined;
+  },
+): PagerEstimates {
   const alerts = RawAlertsSchema.parse(JSON.parse(files.alerts));
   const exposure = RawExposuresSchema.parse(JSON.parse(files.exposures)).population_exposure;
   const comments =
@@ -102,6 +170,8 @@ export function projectPagerEstimates(files: {
     (statement): statement is string => statement != null && statement.trim().length > 0,
   );
   return {
+    ...maybe('version_updated', meta?.versionUpdated),
+    ...maybe('alert_level', meta?.alertLevel),
     fatality: projectAlert(alerts.fatality),
     economic: projectAlert(alerts.economic),
     ...maybe('impact', impact.length > 0 ? impact : undefined),

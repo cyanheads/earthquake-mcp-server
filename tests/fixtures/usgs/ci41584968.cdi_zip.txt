@@ -1,0 +1,9 @@
+# Columns: ZIP/Location,CDI,No. of responses,Hypocentral distance,Latitude,Longitude,Suspect?,Standard deviation,City,State[,cityid]
+"91962",2.7,1,24,32.8116,-116.4538,0,0.330,"Pine Valley","CA"
+"92082",2.7,1,83,33.2539,-116.9945,0,0.330,"Valley Center","CA"
+"91906",2.0,2,35,32.6963,-116.5168,0,0.320,"Campo","CA"
+"92201",2.0,1,93,33.7076,-116.2345,0,0.330,"Indio","CA"
+"91978",2.0,1,70,32.7041,-116.9409,0,0.330,"Spring Valley","CA"
+"92128",2.0,1,81,32.9965,-117.0728,0,0.330,"San Diego","CA"
+"92019",2.0,1,63,32.7804,-116.8798,0,0.330,"El Cajon","CA"
+"92802",1.0,1,189,33.8081,-117.9234,0,0.330,"Anaheim","CA"

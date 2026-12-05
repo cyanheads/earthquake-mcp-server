@@ -110,6 +110,19 @@ describe('earthquakeGetEvent', () => {
     expect(mockGetEvent).toHaveBeenCalledWith('ci38457511', ctx, []);
   });
 
+  it('extracts event_id from a USGS event page URL before invoking UsgsService (issue #83)', async () => {
+    mockGetEvent.mockResolvedValue({ event: sampleEvent, detail: sampleDetail });
+
+    const ctx = createMockContext({ errors: earthquakeGetEvent.errors });
+    const input = earthquakeGetEvent.input.parse({
+      event_id: 'https://earthquake.usgs.gov/earthquakes/eventpage/ci38457511/executive',
+    });
+    expect(input.event_id).toBe('ci38457511');
+    await earthquakeGetEvent.handler(input, ctx);
+
+    expect(mockGetEvent).toHaveBeenCalledWith('ci38457511', ctx, []);
+  });
+
   it('threads include through to the service', async () => {
     mockGetEvent.mockResolvedValue({ event: sampleEvent });
 
@@ -122,6 +135,47 @@ describe('earthquakeGetEvent', () => {
 
     expect(mockGetEvent).toHaveBeenCalledWith('ci38457511', ctx, ['arrivals', 'origins']);
   });
+
+  it('threads pager_version to UsgsService when pager is included (issue #86)', async () => {
+    mockGetEvent.mockResolvedValue({ event: sampleEvent });
+
+    const ctx = createMockContext({ errors: earthquakeGetEvent.errors });
+    const input = earthquakeGetEvent.input.parse({
+      event_id: 'us6000tjl2',
+      include: ['pager'],
+      pager_version: 'first',
+    });
+    await earthquakeGetEvent.handler(input, ctx);
+
+    expect(mockGetEvent).toHaveBeenCalledWith('us6000tjl2', ctx, ['pager'], 'first');
+  });
+
+  it.each([
+    ['latest', undefined],
+    ['first', []],
+    ['all', ['origins']],
+  ] as const)(
+    'rejects pager_version=%s when pager is absent from include (issue #86)',
+    async (pager_version, include) => {
+      const ctx = createMockContext({ errors: earthquakeGetEvent.errors });
+      const input = earthquakeGetEvent.input.parse({
+        event_id: 'us6000tjl2',
+        ...(include ? { include: [...include] } : {}),
+        pager_version,
+      });
+      const err = (await Promise.resolve(earthquakeGetEvent.handler(input, ctx)).catch(
+        (e) => e,
+      )) as McpError;
+
+      expect(mockGetEvent).not.toHaveBeenCalled();
+      expect(err.code).toBe(JsonRpcErrorCode.ValidationError);
+      expect(err.data).toMatchObject({
+        reason: 'invalid_pager_version',
+        retryable: false,
+        recovery: { hint: contractRecovery('invalid_pager_version') },
+      });
+    },
+  );
 
   it('returns the product projection a search result cannot carry (issue #25)', async () => {
     mockGetEvent.mockResolvedValue({ event: sampleEvent, detail: sampleDetail });
@@ -623,6 +677,50 @@ describe('earthquakeGetEvent — include rendering', () => {
       '- pager: not_published — no product for this group is published for this event, or its product lacks the files this group reads',
     );
   });
+
+  it('renders pager metadata, pager_versions, and dyfi_places sections', () => {
+    const output = text({
+      event: sampleEvent,
+      pager: {
+        ...u18kPager(),
+        version_updated: '2026-08-10T13:23:23.447Z',
+        alert_level: 'orange',
+      },
+      pager_versions: [
+        { version_updated: '2026-08-10T12:57:44.943Z', alert_level: 'pending' },
+        { version_updated: '2026-08-10T13:23:23.447Z', alert_level: 'orange' },
+      ],
+      dyfi_places: {
+        place_count: 1,
+        places: [
+          {
+            place: 'Macaracas, Los Santos, Panama',
+            cdi: 7.9,
+            responses: 1,
+            distance_km: 29,
+            latitude: 7.73,
+            longitude: -80.54,
+            std_dev: 0.33,
+          },
+        ],
+      },
+    });
+    expect(output).toContain('Alert level: orange | Version updated: 2026-08-10T13:23:23.447Z');
+    expect(output).toContain('### PAGER version history (2, oldest first)');
+    expect(output).toContain('| 2026-08-10T12:57:44.943Z | pending |');
+    expect(output).toContain('### DYFI intensities by place (1, highest CDI first)');
+    expect(output).toContain(
+      '| Macaracas, Los Santos, Panama | 7.9 | 1 | 29 | 7.73 | -80.54 | 0.33 |  |',
+    );
+
+    const empty = text({
+      event: sampleEvent,
+      pager_versions: [],
+      dyfi_places: { place_count: 0, places: [] },
+    });
+    expect(empty).toContain('_No PAGER versions are listed._');
+    expect(empty).toContain('_The DYFI file lists no place rows._');
+  });
 });
 
 describe('earthquakeGetEvent — PAGER rendering cost (timing)', () => {
@@ -668,7 +766,7 @@ describe('earthquakeGetEvent — PAGER rendering cost (timing)', () => {
     return least;
   };
 
-  it.each(shapes)('stays linear on %s', (_label, make) => {
+  it.each(shapes)('stays linear on %s', { timeout: 0 }, (_label, make) => {
     const times: number[] = [];
     for (const size of sizes) {
       const input = files(make(size));

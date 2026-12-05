@@ -58,10 +58,17 @@ describe('include normalization', () => {
       'arrivals',
       'aftershock_forecast',
       'pager',
+      'dyfi_places',
     ]);
     expect(
-      normalizeIncludeGroups(['aftershock_forecast', 'arrivals', 'arrivals', 'origins']),
-    ).toEqual(['origins', 'arrivals', 'aftershock_forecast']);
+      normalizeIncludeGroups([
+        'dyfi_places',
+        'aftershock_forecast',
+        'arrivals',
+        'arrivals',
+        'origins',
+      ]),
+    ).toEqual(['origins', 'arrivals', 'aftershock_forecast', 'dyfi_places']);
     expect(normalizeIncludeGroups(undefined)).toEqual([]);
   });
 
@@ -472,7 +479,7 @@ describe('UsgsService.getEvent — include requests', () => {
     expect(result.aftershock_forecast?.windows).toHaveLength(4);
   });
 
-  it('runs the phase-data, forecast, and PAGER requests concurrently', async () => {
+  it('runs the phase-data, forecast, PAGER, and DYFI requests concurrently', async () => {
     const pending: Array<() => void> = [];
     const held = (name: string) => (): Promise<Response> =>
       new Promise((resolve) => pending.push(() => resolve(new Response(fixture(name)))));
@@ -485,11 +492,12 @@ describe('UsgsService.getEvent — include requests', () => {
         'json/exposures.json': held('us6000u18k.pager.exposures.json'),
         'json/comments.json': held('us6000u18k.pager.comments.json'),
       },
+      dyfi: { 'cdi_zip.txt': held('us6000u18k.cdi_zip.txt') },
     });
     const promise = lookup('us6000u18k', [...EVENT_INCLUDE_GROUPS]);
-    await vi.waitFor(() => expect(pending).toHaveLength(5));
+    await vi.waitFor(() => expect(pending).toHaveLength(6));
     // Every product request is in flight before any has answered.
-    expect(urls).toHaveLength(6);
+    expect(urls).toHaveLength(7);
     for (const release of pending) release();
     const result = await promise;
     expect(Object.keys(result)).toEqual([
@@ -500,6 +508,7 @@ describe('UsgsService.getEvent — include requests', () => {
       'arrivals',
       'aftershock_forecast',
       'pager',
+      'dyfi_places',
     ]);
   });
 });
@@ -526,6 +535,7 @@ describe('UsgsService.getEvent — the pager group', () => {
     // detail.losspager is unchanged by the group.
     expect(result.detail?.losspager).toEqual({
       alert_level: 'orange',
+      version_updated: '2026-11-03T16:39:48.986Z',
       report_url: pagerUrl('onepager.pdf'),
     });
   });
@@ -558,9 +568,10 @@ describe('UsgsService.getEvent — the pager group', () => {
     const result = await lookup('us10003re5', ['pager']);
     expect(urls).toHaveLength(1);
     expect(result.unavailable_includes).toEqual([{ group: 'pager', reason: 'not_published' }]);
-    // The product still carries its alert and report into detail.
+    // The product still carries its alert, version timestamp, and report into detail.
     expect(result.detail?.losspager).toEqual({
       alert_level: 'orange',
+      version_updated: '2016-01-22T02:17:50.423Z',
       report_url:
         'https://earthquake.usgs.gov/product/losspager/us10003re5/us/1453429070423/onepager.pdf',
     });
@@ -601,11 +612,12 @@ describe('UsgsService.getEvent — a failed product degrades only its groups', (
     expect(result.aftershock_forecast?.windows).toHaveLength(4);
     expect(result).not.toHaveProperty('magnitudes');
     expect(result).not.toHaveProperty('arrivals');
-    // The trimmed Ridgecrest capture carries no losspager product.
+    // The trimmed Ridgecrest capture carries no losspager or dyfi product.
     expect(result.unavailable_includes).toEqual([
       { group: 'magnitudes', reason: 'fetch_failed' },
       { group: 'arrivals', reason: 'fetch_failed' },
       { group: 'pager', reason: 'not_published' },
+      { group: 'dyfi_places', reason: 'not_published' },
     ]);
     expect(urls.filter((u) => u.includes('/oaf/'))).toHaveLength(1);
   });
@@ -892,5 +904,380 @@ describe('UsgsService.getEvent — one deadline and cancellation', () => {
     expect(Date.now() - started).toBeLessThanOrEqual(50_000);
     expect(result.event.id).toBe('us6000u18k');
     expect(result.unavailable_includes).toEqual([{ group: 'pager', reason: 'fetch_failed' }]);
+  });
+});
+
+describe('UsgsService.getEvent — the dyfi_places group (issue #84)', () => {
+  const dyfiUrl =
+    'https://earthquake.usgs.gov/product/dyfi/us6000u18k/us/1793155236371/cdi_zip.txt';
+
+  it('fetches cdi_zip.txt with one extra request and projects international and US/PR rows', async () => {
+    const { urls } = stubUsgsEvent('us6000u18k', {
+      dyfi: { 'cdi_zip.txt': 'us6000u18k.cdi_zip.txt' },
+    });
+    const result = await lookup('us6000u18k', ['dyfi_places']);
+    expect(urls).toEqual([
+      'https://earthquake.usgs.gov/fdsnws/event/1/query?eventid=us6000u18k&format=geojson',
+      dyfiUrl,
+    ]);
+    expect(result.unavailable_includes).toBeUndefined();
+    expect(result.dyfi_places?.place_count).toBe(7);
+    expect(result.dyfi_places?.places[0]?.place).toBe('Macaracas, Los Santos, Panama');
+    expect(result.dyfi_places?.places[5]?.place).toBe('San Juan, PR 00926');
+  });
+
+  it('is not_published, with no extra request, when dyfi product or cdi_zip.txt is absent', async () => {
+    const { urls: noDyfiUrls } = stubUsgsEvent('us7000tumt');
+    const noDyfi = await lookup('us7000tumt', ['dyfi_places']);
+    expect(noDyfiUrls).toHaveLength(1);
+    expect(noDyfi.unavailable_includes).toEqual([
+      { group: 'dyfi_places', reason: 'not_published' },
+    ]);
+
+    const detail = JSON.parse(fixture('us6000u18k.detail.json'));
+    delete detail.properties.products.dyfi[0].contents['cdi_zip.txt'];
+    const { urls: noFileUrls } = stubUsgsEvent('us6000u18k', {}, () => Response.json(detail));
+    const noFile = await lookup('us6000u18k', ['dyfi_places']);
+    expect(noFileUrls).toHaveLength(1);
+    expect(noFile.unavailable_includes).toEqual([
+      { group: 'dyfi_places', reason: 'not_published' },
+    ]);
+  });
+
+  it.each([
+    ['HTTP 404', () => new Response('missing', { status: 404 }), 1],
+    ['HTML body', () => new Response('<!DOCTYPE html><html>busy</html>', { status: 200 }), 4],
+    [
+      'malformed row',
+      () => new Response('# Columns: h\n"93555",not-a-number,1,10,35,-117,0,0.1,"A","CA"\n'),
+      1,
+    ],
+    [
+      'unclosed quote',
+      () => new Response('# Columns: h\n"unclosed,5.0,1,10,35,-117,0,0.1,"A","CA"\n'),
+      1,
+    ],
+  ])('degrades only dyfi_places to fetch_failed on %s', async (_label, respond, expectedCalls) => {
+    vi.useFakeTimers();
+    const { urls } = stubUsgsEvent('us6000u18k', {
+      dyfi: { 'cdi_zip.txt': respond },
+      oaf: 'us6000u18k.forecast.json',
+    });
+    const promise = lookup('us6000u18k', ['aftershock_forecast', 'dyfi_places']);
+    await vi.runAllTimersAsync();
+    const result = await promise;
+    expect(urls.filter((u) => u.includes('/dyfi/'))).toHaveLength(expectedCalls);
+    expect(result.event.id).toBe('us6000u18k');
+    expect(result.aftershock_forecast?.windows).toHaveLength(4);
+    expect(result).not.toHaveProperty('dyfi_places');
+    expect(result.unavailable_includes).toEqual([{ group: 'dyfi_places', reason: 'fetch_failed' }]);
+  });
+
+  it('rejects off-origin and redirecting cdi_zip.txt URLs as fetch_failed', async () => {
+    const detail = JSON.parse(fixture('us6000u18k.detail.json'));
+    detail.properties.products.dyfi[0].contents['cdi_zip.txt'].url =
+      'https://attacker.example/cdi_zip.txt';
+    const { urls: offOriginUrls } = stubUsgsEvent('us6000u18k', {}, () => Response.json(detail));
+    const offOrigin = await lookup('us6000u18k', ['dyfi_places']);
+    expect(offOriginUrls).toHaveLength(1);
+    expect(offOrigin.unavailable_includes).toEqual([
+      { group: 'dyfi_places', reason: 'fetch_failed' },
+    ]);
+
+    const redirectTarget = 'https://attacker.example/product/dyfi/us6000u18k/us/1/cdi_zip.txt';
+    const { urls: redirectUrls } = stubUsgsEvent('us6000u18k', {
+      dyfi: {
+        'cdi_zip.txt': (url, init) => {
+          if (url.origin !== 'https://earthquake.usgs.gov') {
+            return new Response(fixture('us6000u18k.cdi_zip.txt'));
+          }
+          return init?.redirect === 'manual'
+            ? new Response(null, { status: 302, headers: { location: redirectTarget } })
+            : fetch(redirectTarget, init);
+        },
+      },
+    });
+    const redirected = await lookup('us6000u18k', ['dyfi_places']);
+    expect(redirectUrls.some((u) => new URL(u).origin === 'https://attacker.example')).toBe(false);
+    expect(redirected.unavailable_includes).toEqual([
+      { group: 'dyfi_places', reason: 'fetch_failed' },
+    ]);
+  });
+
+  it('propagates cancellation during cdi_zip.txt download instead of degrading', async () => {
+    const controller = new AbortController();
+    stubUsgsEvent('us6000u18k', {
+      dyfi: {
+        'cdi_zip.txt': (url, init) => {
+          controller.abort();
+          return hang(url, init);
+        },
+      },
+    });
+    const pending = service().getEvent(
+      'us6000u18k',
+      createMockContext({ signal: controller.signal }) as Context,
+      ['dyfi_places'],
+    );
+    await expect(pending).rejects.toThrow(/abort|cancel/i);
+  });
+});
+
+describe('UsgsService.getEvent — PAGER version history and version_updated (issue #86)', () => {
+  /** Build a default detail capture for us6000tjl2 containing only the latest losspager[0]. */
+  const tjl2DefaultDetail = () => {
+    const sup = JSON.parse(fixture('us6000tjl2.superseded.json'));
+    sup.properties.products.losspager = [sup.properties.products.losspager[0]];
+    return Response.json(sup);
+  };
+
+  it('emits version_updated on detail.losspager and version_updated + alert_level on latest pager with no superseded request', async () => {
+    const { urls } = stubUsgsEvent('us6000u18k', { losspager: pagerFiles('us6000u18k') });
+    const result = await lookup('us6000u18k', ['pager']);
+    expect(urls.some((u) => u.includes('includesuperseded=true'))).toBe(false);
+    expect(result.detail?.losspager).toEqual({
+      alert_level: 'orange',
+      version_updated: '2026-11-03T16:39:48.986Z',
+      report_url: pagerUrl('onepager.pdf'),
+    });
+    expect(result.pager).toMatchObject({
+      version_updated: '2026-11-03T16:39:48.986Z',
+      alert_level: 'orange',
+    });
+  });
+
+  it('skips pending versions for pager_version="first" on us6000tjl2 while detail.losspager stays latest red', async () => {
+    const { urls } = stubUsgsEvent(
+      'us6000tjl2',
+      {
+        losspager: {
+          'json/alerts.json': 'us6000tjl2.v7-first.alerts.json',
+          'json/exposures.json': 'us6000tjl2.v7-first.exposures.json',
+          'json/comments.json': () => Response.json({ impact1: 'Orange alert for Colombia.' }),
+        },
+      },
+      tjl2DefaultDetail,
+      'us6000tjl2.superseded.json',
+    );
+    const result = await service().getEvent(
+      'us6000tjl2',
+      createMockContext() as Context,
+      ['pager'],
+      'first',
+    );
+
+    expect(urls[0]).toBe(
+      'https://earthquake.usgs.gov/fdsnws/event/1/query?eventid=us6000tjl2&format=geojson',
+    );
+    expect(urls[1]).toBe(
+      'https://earthquake.usgs.gov/fdsnws/event/1/query?eventid=us6000tjl2&format=geojson&includesuperseded=true',
+    );
+    expect(urls.slice(2).every((u) => u.includes('/1786368203447/json/'))).toBe(true);
+    expect(result.detail?.losspager).toEqual({
+      alert_level: 'red',
+      version_updated: '2026-09-07T22:58:35.886Z',
+      report_url:
+        'https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1788821915886/onepager.pdf',
+    });
+    expect(result.pager).toMatchObject({
+      version_updated: '2026-08-10T13:23:23.447Z',
+      alert_level: 'orange',
+      fatality: { level: 'orange' },
+      economic: { level: 'orange' },
+    });
+    expect(result).not.toHaveProperty('pager_versions');
+  });
+
+  it('returns pager_versions oldest-first for pager_version="all", excludes DELETE, and makes no PAGER JSON downloads', async () => {
+    const sup = JSON.parse(fixture('us6000tjl2.superseded.json'));
+    // Add a DELETE entry and verify chronological sort even when USGS orders by preferredWeight DESC.
+    sup.properties.products.losspager = [
+      {
+        updateTime: 1562429005114,
+        status: 'UPDATE',
+        preferredWeight: 53,
+        properties: { alertlevel: 'yellow' },
+        contents: {},
+      },
+      {
+        updateTime: 1562384214984,
+        status: 'UPDATE',
+        preferredWeight: 53,
+        properties: { alertlevel: 'pending' },
+        contents: {},
+      },
+      {
+        updateTime: 1562384509487,
+        status: 'UPDATE',
+        preferredWeight: 8,
+        properties: { alertlevel: 'red' },
+        contents: {},
+      },
+      {
+        updateTime: 1562384000000,
+        status: 'DELETE',
+        preferredWeight: 10,
+        properties: { alertlevel: 'green' },
+        contents: {},
+      },
+    ];
+    const { urls } = stubUsgsEvent('us6000tjl2', {}, tjl2DefaultDetail, () => Response.json(sup));
+    const result = await service().getEvent(
+      'us6000tjl2',
+      createMockContext() as Context,
+      ['pager'],
+      'all',
+    );
+
+    expect(urls).toEqual([
+      'https://earthquake.usgs.gov/fdsnws/event/1/query?eventid=us6000tjl2&format=geojson',
+      'https://earthquake.usgs.gov/fdsnws/event/1/query?eventid=us6000tjl2&format=geojson&includesuperseded=true',
+    ]);
+    expect(result).not.toHaveProperty('pager');
+    expect(result.pager_versions).toEqual([
+      { version_updated: '2019-07-06T03:36:54.984Z', alert_level: 'pending' },
+      { version_updated: '2019-07-06T03:41:49.487Z', alert_level: 'red' },
+      { version_updated: '2019-07-06T16:03:25.114Z', alert_level: 'yellow' },
+    ]);
+  });
+
+  it('handles pre-2017 us10003re5 asymmetry: all succeeds without JSON, first reports not_published without JSON', async () => {
+    const sup = JSON.parse(fixture('us10003re5.detail.json'));
+    sup.properties.products.losspager = [
+      sup.properties.products.losspager[0],
+      {
+        updateTime: 1445853546143,
+        status: 'UPDATE',
+        properties: { alertlevel: 'orange' },
+        contents: {
+          'onepager.pdf': {
+            url: 'https://earthquake.usgs.gov/product/losspager/us10003re5/us/1445853546143/onepager.pdf',
+          },
+        },
+      },
+      {
+        updateTime: 1445852431242,
+        status: 'UPDATE',
+        properties: { alertlevel: 'pending' },
+        contents: {},
+      },
+    ];
+    const { urls: allUrls } = stubUsgsEvent('us10003re5', {}, 'us10003re5.detail.json', () =>
+      Response.json(sup),
+    );
+    const allRes = await service().getEvent(
+      'us10003re5',
+      createMockContext() as Context,
+      ['pager'],
+      'all',
+    );
+    expect(allUrls).toHaveLength(2);
+    expect(allRes.pager_versions).toEqual([
+      { version_updated: '2015-10-26T09:40:31.242Z', alert_level: 'pending' },
+      { version_updated: '2015-10-26T09:59:06.143Z', alert_level: 'orange' },
+      { version_updated: '2016-01-22T02:17:50.423Z', alert_level: 'orange' },
+    ]);
+
+    const { urls: firstUrls } = stubUsgsEvent('us10003re5', {}, 'us10003re5.detail.json', () =>
+      Response.json(sup),
+    );
+    const firstRes = await service().getEvent(
+      'us10003re5',
+      createMockContext() as Context,
+      ['pager'],
+      'first',
+    );
+    expect(firstUrls).toHaveLength(2);
+    expect(firstRes).not.toHaveProperty('pager');
+    expect(firstRes.unavailable_includes).toEqual([{ group: 'pager', reason: 'not_published' }]);
+  });
+
+  it('reports not_published with zero superseded requests when event has no losspager', async () => {
+    for (const pv of ['first', 'all'] as const) {
+      const { urls } = stubUsgsEvent('us7000tumt');
+      const result = await service().getEvent(
+        'us7000tumt',
+        createMockContext() as Context,
+        ['pager'],
+        pv,
+      );
+      expect(urls).toHaveLength(1);
+      expect(result.unavailable_includes).toEqual([{ group: 'pager', reason: 'not_published' }]);
+    }
+  });
+
+  it('reports not_published when all superseded versions are pending or DELETE', async () => {
+    const pendingSup = JSON.parse(fixture('us6000tjl2.superseded.json'));
+    pendingSup.properties.products.losspager = [
+      {
+        updateTime: 1786366664943,
+        status: 'UPDATE',
+        properties: { alertlevel: 'PENDING' },
+        contents: {},
+      },
+    ];
+    stubUsgsEvent('us6000tjl2', {}, tjl2DefaultDetail, () => Response.json(pendingSup));
+    const pendingFirst = await service().getEvent(
+      'us6000tjl2',
+      createMockContext() as Context,
+      ['pager'],
+      'first',
+    );
+    expect(pendingFirst.unavailable_includes).toEqual([
+      { group: 'pager', reason: 'not_published' },
+    ]);
+
+    const deletedSup = JSON.parse(fixture('us6000tjl2.superseded.json'));
+    deletedSup.properties.products.losspager = [
+      {
+        updateTime: 1786366664943,
+        status: 'DELETE',
+        properties: { alertlevel: 'orange' },
+        contents: {},
+      },
+    ];
+    stubUsgsEvent('us6000tjl2', {}, tjl2DefaultDetail, () => Response.json(deletedSup));
+    const deletedAll = await service().getEvent(
+      'us6000tjl2',
+      createMockContext() as Context,
+      ['pager'],
+      'all',
+    );
+    expect(deletedAll.unavailable_includes).toEqual([{ group: 'pager', reason: 'not_published' }]);
+  });
+
+  it('degrades only pager to fetch_failed on superseded fetch error and propagates cancellation', async () => {
+    vi.useFakeTimers();
+    stubUsgsEvent(
+      'us6000u18k',
+      { oaf: 'us6000u18k.forecast.json' },
+      'us6000u18k.detail.json',
+      () => new Response('down', { status: 503 }),
+    );
+    const failedPromise = service().getEvent(
+      'us6000u18k',
+      createMockContext() as Context,
+      ['aftershock_forecast', 'pager'],
+      'all',
+    );
+    await vi.runAllTimersAsync();
+    const failed = await failedPromise;
+    expect(failed.event.id).toBe('us6000u18k');
+    expect(failed.aftershock_forecast?.windows).toHaveLength(4);
+    expect(failed.unavailable_includes).toEqual([{ group: 'pager', reason: 'fetch_failed' }]);
+
+    vi.useRealTimers();
+    const controller = new AbortController();
+    stubUsgsEvent('us6000u18k', {}, 'us6000u18k.detail.json', (url, init) => {
+      controller.abort();
+      return hang(url, init);
+    });
+    const cancelled = service().getEvent(
+      'us6000u18k',
+      createMockContext({ signal: controller.signal }) as Context,
+      ['pager'],
+      'first',
+    );
+    await expect(cancelled).rejects.toThrow(/abort|cancel/i);
   });
 });

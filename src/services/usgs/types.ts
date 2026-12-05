@@ -91,6 +91,10 @@ export interface UsgsProduct<TProperties = Record<string, string | undefined>> {
   properties?: TProperties;
   /** Network that contributed the product. */
   source?: string;
+  /** Product status — `"UPDATE"` for active versions, `"DELETE"` for retracted entries. */
+  status?: string;
+  /** Epoch-millisecond timestamp when USGS published this product version. */
+  updateTime?: number;
 }
 
 /** `losspager` properties read by the detail projection. */
@@ -134,7 +138,29 @@ export interface UsgsMomentTensorProperties extends UsgsNodalPlaneProperties {
 /** `ground-failure` properties read by the detail projection. */
 export interface UsgsGroundFailureProperties {
   'landslide-alert'?: string;
+  'landslide-hazard-1std'?: string;
+  'landslide-hazard-alert-color'?: string;
+  'landslide-hazard-alert-value'?: string;
+  'landslide-population-1std'?: string;
+  'landslide-population-alert-color'?: string;
+  'landslide-population-alert-value'?: string;
   'liquefaction-alert'?: string;
+  'liquefaction-hazard-1std'?: string;
+  'liquefaction-hazard-alert-color'?: string;
+  'liquefaction-hazard-alert-value'?: string;
+  'liquefaction-population-1std'?: string;
+  'liquefaction-population-alert-color'?: string;
+  'liquefaction-population-alert-value'?: string;
+}
+
+/** Per-hazard aggregate hazard and population exposure estimates from a `ground-failure` product. */
+export interface GroundFailureHazardEstimate {
+  aggregate_hazard?: number;
+  hazard_1std?: [number, number];
+  hazard_alert?: string;
+  population?: number;
+  population_1std?: [number, number];
+  population_alert?: string;
 }
 
 /** `origin` properties read by the detail projection and the `origins` include group. */
@@ -191,12 +217,15 @@ export interface EarthquakeEventDetail {
     rupture_width_km?: number;
   };
   ground_failure?: {
+    landslide?: GroundFailureHazardEstimate;
     landslide_alert?: string;
+    liquefaction?: GroundFailureHazardEstimate;
     liquefaction_alert?: string;
   };
   losspager?: {
     alert_level?: string;
     report_url?: string;
+    version_updated?: string;
   };
   moment_tensor?: {
     derived_depth_km?: number;
@@ -237,6 +266,7 @@ export const EVENT_INCLUDE_GROUPS = [
   'arrivals',
   'aftershock_forecast',
   'pager',
+  'dyfi_places',
 ] as const;
 
 export type EventIncludeGroup = (typeof EVENT_INCLUDE_GROUPS)[number];
@@ -332,10 +362,12 @@ interface PagerLossEstimate {
 }
 
 /**
- * Projection of the preferred `losspager` product's `json/alerts.json`,
- * `json/exposures.json`, and `json/comments.json`. Exposure arrays align with `mmi`.
+ * Projection of a `losspager` product's `json/alerts.json`, `json/exposures.json`,
+ * and `json/comments.json`, plus product-level version metadata. Exposure arrays
+ * align with `mmi`.
  */
 export interface PagerEstimates {
+  alert_level?: string;
   economic: PagerLossEstimate;
   exposure: {
     countries: { country_code: string; country_name?: string; population: number[] }[];
@@ -344,6 +376,34 @@ export interface PagerEstimates {
   };
   fatality: PagerLossEstimate;
   impact?: string[];
+  version_updated?: string;
+}
+
+/** Which PAGER version(s) to read when `pager` is included. */
+export type PagerVersion = 'latest' | 'first' | 'all';
+
+/** One published PAGER version in the chronological `pager_versions` timeline. */
+export interface PagerVersionSummary {
+  alert_level?: string;
+  version_updated?: string;
+}
+
+/** One place intensity row from a USGS DYFI `cdi_zip.txt` file. */
+export interface DyfiPlace {
+  cdi: number;
+  distance_km: number;
+  latitude: number;
+  longitude: number;
+  place: string;
+  responses: number;
+  std_dev?: number;
+  suspect?: true;
+}
+
+/** Projection of the preferred `dyfi` product's `cdi_zip.txt` file, sorted by CDI descending. */
+export interface DyfiPlaces {
+  place_count: number;
+  places: DyfiPlace[];
 }
 
 /** A requested include group the response does not carry, and why. */
@@ -356,9 +416,11 @@ export interface UnavailableInclude {
 export interface EventIncludes {
   aftershock_forecast?: AftershockForecast;
   arrivals?: EventArrival[];
+  dyfi_places?: DyfiPlaces;
   magnitudes?: EventMagnitude[];
   origins?: EventOrigin[];
   pager?: PagerEstimates;
+  pager_versions?: PagerVersionSummary[];
   unavailable_includes?: UnavailableInclude[];
 }
 

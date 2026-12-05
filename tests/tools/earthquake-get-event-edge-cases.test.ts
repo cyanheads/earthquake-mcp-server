@@ -52,6 +52,48 @@ describe('earthquakeGetEvent — input schema', () => {
     const input = earthquakeGetEvent.input.parse({ event_id: 'ab12' });
     expect(input.event_id).toBe('ab12');
   });
+
+  it.each([
+    ['https://earthquake.usgs.gov/earthquakes/eventpage/ci38457511', 'ci38457511'],
+    ['https://earthquake.usgs.gov/earthquakes/eventpage/ci38457511/', 'ci38457511'],
+    ['https://earthquake.usgs.gov/earthquakes/eventpage/ci38457511/executive', 'ci38457511'],
+    ['https://earthquake.usgs.gov/earthquakes/eventpage/ci38457511/dyfi/intensity', 'ci38457511'],
+    [
+      'https://earthquake.usgs.gov/earthquakes/eventpage/ci38457511/origin/detail?x=1#y',
+      'ci38457511',
+    ],
+    ['http://earthquake.usgs.gov/earthquakes/eventpage/ci38457511', 'ci38457511'],
+    ['HTTPS://EARTHQUAKE.USGS.GOV/earthquakes/eventpage/ci38457511/', 'ci38457511'],
+    ['earthquake.usgs.gov/earthquakes/eventpage/ci38457511', 'ci38457511'],
+    ['https://earthquake.usgs.gov/earthquakes/eventpage/us70004bn0/executive', 'us70004bn0'],
+  ])('extracts event_id from USGS URL %s (issue #83)', (event_id, expected) => {
+    expect(earthquakeGetEvent.input.parse({ event_id }).event_id).toBe(expected);
+  });
+
+  it.each([
+    'https://example.com/eventpage/ci38457511',
+    'https://earthquake.usgs.gov/',
+    'https://earthquake.usgs.gov/earthquakes/eventpage/',
+    'https://earthquake.usgs.gov/earthquakes/eventpage/.',
+    'https://earthquake.usgs.gov/earthquakes/eventpage/..',
+    'https://earthquake.usgs.gov/earthquakes/eventpage/%2e%2e',
+    'https://earthquake.usgs.gov/earthquakes/eventpage/ci38457511%20bad',
+    'https://user:pass@earthquake.usgs.gov/earthquakes/eventpage/ci38457511',
+    'https://earthquake.usgs.gov:8443/earthquakes/eventpage/ci38457511',
+    'https://earthquake.usgs.gov:443/earthquakes/eventpage/ci38457511',
+    'http://earthquake.usgs.gov:80/earthquakes/eventpage/ci38457511',
+    'ftp://earthquake.usgs.gov/earthquakes/eventpage/ci38457511',
+    'earthquake.usgs.gov/earthquakes/map/',
+    'https://earthquake.usgs.gov/earthquakes/eventpage/20190706_0000043',
+  ])('rejects invalid URL %s naming the accepted form (issue #83)', (event_id) => {
+    const parsed = earthquakeGetEvent.input.safeParse({ event_id });
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) {
+      expect(parsed.error.issues[0]?.message).toContain(
+        'https://earthquake.usgs.gov/earthquakes/eventpage/<id>',
+      );
+    }
+  });
 });
 
 describe('earthquakeGetEvent — not_found error handling', () => {

@@ -1,14 +1,24 @@
 /**
  * @fileoverview Resolves the opt-in include groups of an event lookup — alternative
- * origins, magnitudes, phase arrivals, the aftershock forecast, and PAGER loss
- * estimates — from the products on a USGS single-event response.
+ * origins, magnitudes, phase arrivals, the aftershock forecast, PAGER loss estimates
+ * (and version history), and per-place DYFI intensities — from the products on a USGS
+ * single-event response.
  * @module services/usgs/event-includes
  */
 
 import type { Context } from '@cyanheads/mcp-ts-core';
 import { isCancellation } from '../upstream-call.js';
 import { projectAftershockForecast } from './aftershock-forecast.js';
-import { PAGER_FILES, projectPagerEstimates } from './pager-estimates.js';
+import { DYFI_PLACES_FILE, projectDyfiPlaces } from './dyfi-places.js';
+import {
+  PAGER_FILES,
+  productAlertLevel,
+  productUpdateTimeIso,
+  projectPagerEstimates,
+  projectPagerVersions,
+  selectFirstPublishedPager,
+  sortPagerProducts,
+} from './pager-estimates.js';
 import { maybe, num } from './product-fields.js';
 import { parsePhaseData, projectArrivals, projectMagnitudes } from './quakeml.js';
 import {
@@ -17,7 +27,10 @@ import {
   type EventIncludes,
   type EventOrigin,
   type PagerEstimates,
+  type PagerVersion,
+  type PagerVersionSummary,
   type UnavailableInclude,
+  type UsgsLossPagerProperties,
   type UsgsOriginProperties,
   type UsgsProduct,
 } from './types.js';
@@ -25,10 +38,44 @@ import {
 /** Fetches one product content file as text; throws on any failure. */
 type ProductTextFetcher = (url: string) => Promise<string>;
 
+/** Fetches the `includesuperseded=true` products map for the resolved event. */
+type SupersededProductsFetcher = () => Promise<
+  Record<string, UsgsProduct[] | undefined> | undefined
+>;
+
+/** Optional settings for {@link loadEventIncludes}. */
+export interface LoadEventIncludesOptions {
+  fetchSupersededProducts?: SupersededProductsFetcher;
+  pagerVersion?: PagerVersion;
+}
+
+type PagerOutcome =
+  | { kind: 'estimates'; pager: PagerEstimates }
+  | { kind: 'versions'; versions: PagerVersionSummary[] }
+  | { kind: 'not_published' }
+  | { kind: 'fetch_failed' };
+
 /** The value of a settled download; a rejected one rethrows its reason. */
 function settledValue<T>(result: PromiseSettledResult<T>): T {
   if (result.status === 'rejected') throw result.reason;
   return result.value;
+}
+
+function pagerFileUrls(
+  product: UsgsProduct<UsgsLossPagerProperties> | undefined,
+): { alerts: string; exposures: string; comments: string | undefined } | undefined {
+  const contents = product?.contents;
+  const alerts = contents?.[PAGER_FILES.alerts]?.url;
+  const exposures = contents?.[PAGER_FILES.exposures]?.url;
+  if (alerts == null || exposures == null) return;
+  return { alerts, exposures, comments: contents?.[PAGER_FILES.comments]?.url };
+}
+
+function pagerMeta(product: UsgsProduct<UsgsLossPagerProperties> | undefined) {
+  return {
+    versionUpdated: productUpdateTimeIso(product?.updateTime),
+    alertLevel: productAlertLevel(product),
+  };
 }
 
 /**
@@ -38,6 +85,7 @@ function settledValue<T>(result: PromiseSettledResult<T>): T {
  */
 async function loadPager(
   urls: { alerts: string; exposures: string; comments: string | undefined },
+  meta: { alertLevel?: string | undefined; versionUpdated?: string | undefined },
   fetchText: ProductTextFetcher,
 ): Promise<PagerEstimates> {
   const [alerts, exposures, comments] = await Promise.allSettled([
@@ -45,11 +93,62 @@ async function loadPager(
     fetchText(urls.exposures),
     urls.comments === undefined ? undefined : fetchText(urls.comments),
   ]);
-  return projectPagerEstimates({
-    alerts: settledValue(alerts),
-    exposures: settledValue(exposures),
-    comments: settledValue(comments),
-  });
+  return projectPagerEstimates(
+    {
+      alerts: settledValue(alerts),
+      exposures: settledValue(exposures),
+      comments: settledValue(comments),
+    },
+    meta,
+  );
+}
+
+/** Resolve the `pager` include group according to the requested `pagerVersion`. */
+async function resolvePagerInclude(
+  products: Record<string, UsgsProduct[] | undefined> | undefined,
+  pagerVersion: PagerVersion,
+  fetchText: ProductTextFetcher,
+  fetchSupersededProducts: SupersededProductsFetcher | undefined,
+  ctx: Context,
+): Promise<PagerOutcome> {
+  if (pagerVersion === 'latest') {
+    const product = products?.losspager?.[0] as UsgsProduct<UsgsLossPagerProperties> | undefined;
+    const urls = pagerFileUrls(product);
+    if (!urls) return { kind: 'not_published' };
+    const pager = await settle(
+      () => loadPager(urls, pagerMeta(product), fetchText),
+      'PAGER loss estimates',
+      ctx,
+    );
+    return pager === undefined ? { kind: 'fetch_failed' } : { kind: 'estimates', pager };
+  }
+
+  if (!products?.losspager?.length) return { kind: 'not_published' };
+  if (!fetchSupersededProducts) {
+    throw new Error('fetchSupersededProducts is required when pagerVersion is not "latest".');
+  }
+
+  const outcome = await settle(
+    async (): Promise<PagerOutcome> => {
+      const supersededProducts = await fetchSupersededProducts();
+      const sorted = sortPagerProducts(
+        supersededProducts?.losspager as UsgsProduct<UsgsLossPagerProperties>[] | undefined,
+      );
+      if (pagerVersion === 'all') {
+        return sorted.length === 0
+          ? { kind: 'not_published' }
+          : { kind: 'versions', versions: projectPagerVersions(sorted) };
+      }
+      const target = selectFirstPublishedPager(sorted);
+      const urls = pagerFileUrls(target);
+      if (!urls) return { kind: 'not_published' };
+      const pager = await loadPager(urls, pagerMeta(target), fetchText);
+      return { kind: 'estimates', pager };
+    },
+    'PAGER loss estimates',
+    ctx,
+  );
+  return outcome ?? { kind: 'fetch_failed' };
 }
 
 /** Requested groups deduplicated, in the canonical order responses report them. */
@@ -128,8 +227,9 @@ function attempt<T>(project: () => T, label: string, ctx: Context): T | undefine
  * Resolve the requested groups against an event's products. `origins` reads the
  * response already fetched; `magnitudes` and `arrivals` share one fetch of the
  * preferred `phase-data` product's `quakeml.xml`; `aftershock_forecast` fetches the
- * `oaf` product's `forecast.json`; `pager` fetches the preferred `losspager` product's
- * `json/alerts.json`, `json/exposures.json`, and, when listed, `json/comments.json`.
+ * `oaf` product's `forecast.json`; `pager` fetches the requested `losspager` version's
+ * JSON files (or chronological version timeline via `includesuperseded=true` for
+ * `first`/`all`); `dyfi_places` fetches the preferred `dyfi` product's `cdi_zip.txt`.
  * Every download runs concurrently. A group whose product the event lacks — for
  * `pager`, a product that lists no alerts or no exposures file — is `not_published`
  * with no request; a failed fetch or projection is `fetch_failed`. Cancellation
@@ -140,27 +240,19 @@ export async function loadEventIncludes(
   products: Record<string, UsgsProduct[] | undefined> | undefined,
   fetchText: ProductTextFetcher,
   ctx: Context,
+  options: LoadEventIncludesOptions = {},
 ): Promise<EventIncludes> {
   const wants = (group: EventIncludeGroup) => groups.includes(group);
   const unavailable = new Map<EventIncludeGroup, UnavailableInclude['reason']>();
   const includes: EventIncludes = {};
+  const pagerVersion = options.pagerVersion ?? 'latest';
 
   const phaseGroups = groups.filter((g) => g === 'magnitudes' || g === 'arrivals');
   const phaseUrl = products?.['phase-data']?.[0]?.contents?.['quakeml.xml']?.url;
   const forecastUrl = products?.oaf?.[0]?.contents?.['forecast.json']?.url;
-  const pagerContents = products?.losspager?.[0]?.contents;
-  const pagerAlertsUrl = pagerContents?.[PAGER_FILES.alerts]?.url;
-  const pagerExposuresUrl = pagerContents?.[PAGER_FILES.exposures]?.url;
-  const pagerUrls =
-    pagerAlertsUrl != null && pagerExposuresUrl != null
-      ? {
-          alerts: pagerAlertsUrl,
-          exposures: pagerExposuresUrl,
-          comments: pagerContents?.[PAGER_FILES.comments]?.url,
-        }
-      : undefined;
+  const dyfiUrl = products?.dyfi?.[0]?.contents?.[DYFI_PLACES_FILE]?.url;
 
-  const [phaseEvent, forecast, pager] = await Promise.all([
+  const [phaseEvent, forecast, pagerOutcome, dyfiPlaces] = await Promise.all([
     phaseGroups.length > 0 && phaseUrl != null
       ? settle(async () => parsePhaseData(await fetchText(phaseUrl)), 'Phase-data QuakeML', ctx)
       : undefined,
@@ -171,8 +263,11 @@ export async function loadEventIncludes(
           ctx,
         )
       : undefined,
-    wants('pager') && pagerUrls != null
-      ? settle(() => loadPager(pagerUrls, fetchText), 'PAGER loss estimates', ctx)
+    wants('pager')
+      ? resolvePagerInclude(products, pagerVersion, fetchText, options.fetchSupersededProducts, ctx)
+      : undefined,
+    wants('dyfi_places') && dyfiUrl != null
+      ? settle(async () => projectDyfiPlaces(await fetchText(dyfiUrl)), 'DYFI places', ctx)
       : undefined,
   ]);
 
@@ -206,10 +301,27 @@ export async function loadEventIncludes(
     else includes.aftershock_forecast = forecast;
   }
 
-  if (wants('pager')) {
-    if (pagerUrls == null) unavailable.set('pager', 'not_published');
-    else if (pager == null) unavailable.set('pager', 'fetch_failed');
-    else includes.pager = pager;
+  if (wants('pager') && pagerOutcome !== undefined) {
+    switch (pagerOutcome.kind) {
+      case 'estimates':
+        includes.pager = pagerOutcome.pager;
+        break;
+      case 'versions':
+        includes.pager_versions = pagerOutcome.versions;
+        break;
+      case 'not_published':
+        unavailable.set('pager', 'not_published');
+        break;
+      case 'fetch_failed':
+        unavailable.set('pager', 'fetch_failed');
+        break;
+    }
+  }
+
+  if (wants('dyfi_places')) {
+    if (dyfiUrl == null) unavailable.set('dyfi_places', 'not_published');
+    else if (dyfiPlaces == null) unavailable.set('dyfi_places', 'fetch_failed');
+    else includes.dyfi_places = dyfiPlaces;
   }
 
   if (unavailable.size > 0) {

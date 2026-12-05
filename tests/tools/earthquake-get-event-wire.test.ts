@@ -287,12 +287,41 @@ describe('earthquake_get_event — default response (characterization)', () => {
             "rupture_width_km": 33.6,
           },
           "ground_failure": {
+            "landslide": {
+              "aggregate_hazard": 56,
+              "hazard_1std": [
+                52.88022258612495,
+                59.83431358786954,
+              ],
+              "hazard_alert": "orange",
+              "population": 200,
+              "population_1std": [
+                181.65789274669797,
+                225.895023246377,
+              ],
+              "population_alert": "yellow",
+            },
             "landslide_alert": "orange",
+            "liquefaction": {
+              "aggregate_hazard": 880,
+              "hazard_1std": [
+                837.404877472123,
+                927.9112500600816,
+              ],
+              "hazard_alert": "orange",
+              "population": 49000,
+              "population_1std": [
+                44984.44954486629,
+                53138.377109414636,
+              ],
+              "population_alert": "orange",
+            },
             "liquefaction_alert": "orange",
           },
           "losspager": {
             "alert_level": "orange",
             "report_url": "https://earthquake.usgs.gov/product/losspager/us6000u18k/us/1793723988986/onepager.pdf",
+            "version_updated": "2026-11-03T16:39:48.986Z",
           },
           "moment_tensor": {
             "derived_depth_km": 13.5,
@@ -378,11 +407,11 @@ describe('earthquake_get_event — default response (characterization)', () => {
       **USGS page:** [https://earthquake.usgs.gov/earthquakes/eventpage/us6000u18k](<https://earthquake.usgs.gov/earthquakes/eventpage/us6000u18k>)
 
       ### Analysis products
-      **PAGER:** Alert level: orange | Report: [https://earthquake.usgs.gov/product/losspager/us6000u18k/us/1793723988986/onepager.pdf](<https://earthquake.usgs.gov/product/losspager/us6000u18k/us/1793723988986/onepager.pdf>)
+      **PAGER:** Alert level: orange | Updated: 2026-11-03T16:39:48.986Z | Report: [https://earthquake.usgs.gov/product/losspager/us6000u18k/us/1793723988986/onepager.pdf](<https://earthquake.usgs.gov/product/losspager/us6000u18k/us/1793723988986/onepager.pdf>)
       **ShakeMap:** Max MMI: 7.936 | Max PGA: 1.043 g | Max PGV: 72.998 cm/s | Code version: 4.5.0 | Intensity map: [https://earthquake.usgs.gov/product/shakemap/us6000u18k/us/1792203153463/download/intensity.jpg](<https://earthquake.usgs.gov/product/shakemap/us6000u18k/us/1792203153463/download/intensity.jpg>)
       **DYFI:** Responses: 2005 | Max CDI: 7.9 | Map: [https://earthquake.usgs.gov/product/dyfi/us6000u18k/us/1793155236371/us6000u18k_ciim.jpg](<https://earthquake.usgs.gov/product/dyfi/us6000u18k/us/1793155236371/us6000u18k_ciim.jpg>)
       **Moment tensor:** Scalar moment: 377000000000000000000 N·m | Derived depth: 13.5 km | Magnitude: 7.7 | Magnitude type: Mww | Double-couple fraction: 0.7789 | Tensor source: us | Nodal plane 1: strike 25.21°, dip 74.77°, rake -155.3° | Nodal plane 2: strike 288.32°, dip 66.22°, rake -16.68° | Nodal planes from: moment-tensor / source: us / code: us_6000u18k_mww
-      **Ground failure:** Landslide alert: orange | Liquefaction alert: orange
+      **Ground failure:** Landslide alert: orange (aggregate hazard: 56, hazard alert: orange, hazard 1-std: 52.88022258612495 to 59.83431358786954; population: 200, population alert: yellow, population 1-std: 181.65789274669797 to 225.895023246377) | Liquefaction alert: orange (aggregate hazard: 880, hazard alert: orange, hazard 1-std: 837.404877472123 to 927.9112500600816; population: 49000, population alert: orange, population 1-std: 44984.44954486629 to 53138.377109414636)
       **Origin quality:** Azimuthal gap: 45° | Stations used: 108 | Horizontal error: 6.48 km | Depth error: 3.947 km | Depth type: from location | Review status: reviewed
       **Finite fault:** Rupture length: 55 km | Rupture width: 33.6 km | Model: [https://earthquake.usgs.gov/product/finite-fault/us6000u18k_1/us/1792710177789/FFM.geojson](<https://earthquake.usgs.gov/product/finite-fault/us6000u18k_1/us/1792710177789/FFM.geojson>)",
           "type": "text",
@@ -773,5 +802,283 @@ describe('earthquake_get_event — associated network IDs (issue #53)', () => {
     expect((result.content as { text: string }[])[0]?.text.split('\n')).toContain(
       '**Associated IDs:** us70004bn0, at00pu7alg, pt19187000, iscgem616203758',
     );
+  });
+});
+
+describe('earthquake_get_event — USGS event page URLs on the wire (issue #83)', () => {
+  it.each([
+    'https://earthquake.usgs.gov/earthquakes/eventpage/us70004bn0/executive',
+    'earthquake.usgs.gov/earthquakes/eventpage/us70004bn0/dyfi/intensity?x=1#y',
+  ])('resolves an alias inside USGS URL %s on both tool and resource', async (urlInput) => {
+    const { urls } = stubUsgsEvent('us70004bn0', {}, 'ci38457511.detail.json');
+
+    const toolResult = await runToolContract(earthquakeGetEvent, { event_id: urlInput });
+    expect(toolResult.isError).not.toBe(true);
+    expect(toolResult.structuredContent).toMatchObject({ event: { id: 'ci38457511' } });
+
+    const resourceParams = earthquakeEventResource.params!.parse({
+      event_id: encodeURIComponent(urlInput),
+    });
+    const resourceResult = await earthquakeEventResource.handler(
+      resourceParams,
+      createMockContext({ errors: earthquakeEventResource.errors }),
+    );
+    expect(resourceResult.event.id).toBe('ci38457511');
+    expect(urls).toHaveLength(2);
+    expect(urls.every((url) => url.includes('eventid=us70004bn0'))).toBe(true);
+  });
+
+  it('rejects invalid USGS URLs locally as InvalidParams with zero upstream requests', async () => {
+    const fetchMock = stubDetail('ci38457511');
+    const result = await runToolContract(earthquakeGetEvent, {
+      event_id: 'https://earthquake.usgs.gov/earthquakes/eventpage/20190706_0000043',
+    });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        code: JsonRpcErrorCode.InvalidParams,
+        data: { reason: 'invalid_arguments' },
+      },
+    });
+    const structuredError = (result.structuredContent as { error: { message: string } }).error;
+    expect(structuredError.message).toContain(
+      'https://earthquake.usgs.gov/earthquakes/eventpage/<id>',
+    );
+    const html = marked.parse((result.content as { text: string }[])[0]!.text, {
+      async: false,
+      gfm: false,
+    });
+    expect(html).toContain('https://earthquake.usgs.gov/earthquakes/eventpage/&lt;id&gt;');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('preserves zero-exposure ground_failure estimates and omits "None" 1-std on both surfaces (issue #85)', async () => {
+    const event = JSON.parse(fixture('us6000u18k.detail.json'));
+    event.properties.products['ground-failure'] = [
+      {
+        properties: {
+          'landslide-alert': 'green',
+          'landslide-hazard-alert-value': '0.0',
+          'landslide-hazard-alert-color': 'green',
+          'landslide-hazard-1std': 'None',
+          'landslide-population-alert-value': '0',
+          'landslide-population-alert-color': 'green',
+          'landslide-population-1std': 'None',
+          'liquefaction-alert': 'green',
+          'liquefaction-hazard-alert-value': '0.0',
+          'liquefaction-hazard-alert-color': 'green',
+          'liquefaction-hazard-1std': 'None',
+          'liquefaction-population-alert-value': '0',
+          'liquefaction-population-alert-color': 'green',
+          'liquefaction-population-1std': 'None',
+        },
+      },
+    ];
+    stubUsgsEvent('us6000u18k', {}, () => Response.json(event));
+
+    const result = await runToolContract(earthquakeGetEvent, { event_id: 'us6000u18k' });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      detail: {
+        ground_failure: {
+          landslide_alert: 'green',
+          landslide: {
+            aggregate_hazard: 0,
+            hazard_alert: 'green',
+            population: 0,
+            population_alert: 'green',
+          },
+          liquefaction_alert: 'green',
+          liquefaction: {
+            aggregate_hazard: 0,
+            hazard_alert: 'green',
+            population: 0,
+            population_alert: 'green',
+          },
+        },
+      },
+    });
+    const gf = (
+      result.structuredContent as {
+        detail: { ground_failure: { landslide: object; liquefaction: object } };
+      }
+    ).detail.ground_failure;
+    expect(gf.landslide).not.toHaveProperty('hazard_1std');
+    expect(gf.landslide).not.toHaveProperty('population_1std');
+    expect(gf.liquefaction).not.toHaveProperty('hazard_1std');
+    expect(gf.liquefaction).not.toHaveProperty('population_1std');
+
+    const text = (result.content as { text: string }[])[0]!.text;
+    expect(text).toContain(
+      '**Ground failure:** Landslide alert: green (aggregate hazard: 0, hazard alert: green; population: 0, population alert: green) | Liquefaction alert: green (aggregate hazard: 0, hazard alert: green; population: 0, population alert: green)',
+    );
+  });
+});
+
+describe('earthquake_get_event — dyfi_places and pager_version on the wire (issues #84, #86)', () => {
+  it('returns dyfi_places on both surfaces for us6000u18k and preserves jsonBlock fallback on newlines', async () => {
+    const { urls } = stubUsgsEvent('us6000u18k', {
+      dyfi: { 'cdi_zip.txt': 'us6000u18k.cdi_zip.txt' },
+    });
+    const result = await runToolContract(earthquakeGetEvent, {
+      event_id: 'us6000u18k',
+      include: ['dyfi_places'],
+    });
+    expect(result.isError).not.toBe(true);
+    expect(urls).toHaveLength(2);
+    expect(result.structuredContent).toMatchObject({
+      dyfi_places: {
+        place_count: 7,
+        places: [
+          { place: 'Macaracas, Los Santos, Panama', cdi: 7.9, responses: 1, distance_km: 29 },
+          { place: 'Atencingo, Puebla, Mexico', cdi: 7.9 },
+          { place: 'Cerro Sombrero, Ngöbe Buglé, Panama', cdi: 7.6 },
+          { place: 'Las Minas, Herrera, Panama', cdi: 7.5 },
+          { place: 'Port Isabel, TX 78578', cdi: 6.1 },
+          { place: 'San Juan, PR 00926', cdi: 4.7 },
+          { place: 'Dorado, PR 00646', cdi: 4.1 },
+        ],
+      },
+    });
+    const md = (result.content as { text: string }[])[0]!.text;
+    expect(md).toContain('### DYFI intensities by place (7, highest CDI first)');
+    expect(md).toContain(
+      '| Macaracas, Los Santos, Panama | 7.9 | 1 | 29 | 7.73 | -80.54 | 0.33 |  |',
+    );
+    expect(md).toContain('| San Juan, PR 00926 | 4.7 | 2 | 1988 | 18.3469 | -66.06 | 0.32 |  |');
+
+    // Multiline place name falls back to a parsed JSON block.
+    stubUsgsEvent('us6000u18k', {
+      dyfi: {
+        'cdi_zip.txt': () =>
+          new Response(
+            '# Columns: h\n"Line 1\nLine 2::Reg::Ctry",5.0,1,10,1.0,2.0,0,0.1,"Line 1\nLine 2","",id1\n',
+          ),
+      },
+    });
+    const multiline = await runToolContract(earthquakeGetEvent, {
+      event_id: 'us6000u18k',
+      include: ['dyfi_places'],
+    });
+    expect(multiline.isError).not.toBe(true);
+    const blocks = marked
+      .lexer((multiline.content as { text: string }[])[0]!.text)
+      .filter((token): token is Tokens.Code => token.type === 'code');
+    expect(blocks.map(({ lang }) => lang)).toEqual(['json']);
+    expect(JSON.parse(blocks[0]!.text)).toEqual(
+      (multiline.structuredContent as { dyfi_places: unknown }).dyfi_places,
+    );
+  });
+
+  it('returns pager_version="first" and "all" on both surfaces and keeps detail.losspager on latest', async () => {
+    const tjl2Default = () => {
+      const sup = JSON.parse(fixture('us6000tjl2.superseded.json'));
+      sup.properties.products.losspager = [sup.properties.products.losspager[0]];
+      return Response.json(sup);
+    };
+
+    stubUsgsEvent(
+      'us6000tjl2',
+      {
+        losspager: {
+          'json/alerts.json': 'us6000tjl2.v7-first.alerts.json',
+          'json/exposures.json': 'us6000tjl2.v7-first.exposures.json',
+          'json/comments.json': () => Response.json({ impact1: 'Orange alert.' }),
+        },
+      },
+      tjl2Default,
+      'us6000tjl2.superseded.json',
+    );
+    const firstRes = await runToolContract(earthquakeGetEvent, {
+      event_id: 'us6000tjl2',
+      include: ['pager'],
+      pager_version: 'first',
+    });
+    expect(firstRes.isError).not.toBe(true);
+    expect(firstRes.structuredContent).toMatchObject({
+      detail: {
+        losspager: { alert_level: 'red', version_updated: '2026-09-07T22:58:35.886Z' },
+      },
+      pager: {
+        version_updated: '2026-08-10T13:23:23.447Z',
+        alert_level: 'orange',
+        fatality: { level: 'orange' },
+        economic: { level: 'orange' },
+      },
+    });
+    const firstMd = (firstRes.content as { text: string }[])[0]!.text;
+    expect(firstMd).toContain('Alert level: orange | Version updated: 2026-08-10T13:23:23.447Z');
+
+    const { urls: allUrls } = stubUsgsEvent(
+      'us6000tjl2',
+      {},
+      tjl2Default,
+      'us6000tjl2.superseded.json',
+    );
+    const allRes = await runToolContract(earthquakeGetEvent, {
+      event_id: 'us6000tjl2',
+      include: ['pager'],
+      pager_version: 'all',
+    });
+    expect(allRes.isError).not.toBe(true);
+    expect(allUrls).toHaveLength(2);
+    expect(allRes.structuredContent).not.toHaveProperty('pager');
+    const versions = (allRes.structuredContent as { pager_versions: { alert_level: string }[] })
+      .pager_versions;
+    expect(versions).toHaveLength(10);
+    expect(versions[0]).toEqual({
+      version_updated: '2026-08-10T12:57:44.943Z',
+      alert_level: 'pending',
+    });
+    expect(versions[2]).toEqual({
+      version_updated: '2026-08-10T13:23:23.447Z',
+      alert_level: 'orange',
+    });
+    expect(versions[9]).toEqual({
+      version_updated: '2026-09-07T22:58:35.886Z',
+      alert_level: 'red',
+    });
+    const allMd = (allRes.content as { text: string }[])[0]!.text;
+    expect(allMd).toContain('### PAGER version history (10, oldest first)');
+    expect(allMd).toContain('| 2026-08-10T12:57:44.943Z | pending |');
+    expect(allMd).toContain('| 2026-09-07T22:58:35.886Z | red |');
+  });
+
+  it('rejects pager_version without pager in include locally with invalid_pager_version and zero requests', async () => {
+    const fetchMock = stubDetail('us6000u18k');
+    const result = await runToolContract(earthquakeGetEvent, {
+      event_id: 'us6000u18k',
+      include: ['dyfi_places'],
+      pager_version: 'first',
+    });
+    expect(result.isError).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        code: JsonRpcErrorCode.ValidationError,
+        data: {
+          reason: 'invalid_pager_version',
+          retryable: false,
+          recovery: { hint: recovery('invalid_pager_version') },
+        },
+      },
+    });
+  });
+
+  it('reports pager and dyfi_places as not_published for EMSC unids even with pager_version set', async () => {
+    const urls = stubFetch(seismicPortal);
+    const result = await runToolContract(earthquakeGetEvent, {
+      event_id: '20190706_0000043',
+      include: ['pager', 'dyfi_places'],
+      pager_version: 'all',
+    });
+    expect(result.isError).not.toBe(true);
+    expect(urls.map((u) => u.hostname)).toEqual(['www.seismicportal.eu']);
+    expect(result.structuredContent).toMatchObject({
+      unavailable_includes: [
+        { group: 'pager', reason: 'not_published' },
+        { group: 'dyfi_places', reason: 'not_published' },
+      ],
+    });
   });
 });

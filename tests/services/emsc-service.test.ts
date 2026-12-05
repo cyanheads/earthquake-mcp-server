@@ -12,9 +12,10 @@ import { createMockContext } from '@cyanheads/mcp-ts-core/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EarthquakeEventSchema, formatEvent } from '@/mcp-server/tools/schemas.js';
 import { EmscService, isEmscEventId } from '@/services/emsc/emsc-service.js';
+import { CALL_DEADLINE_MS } from '@/services/upstream-call.js';
 import type { EarthquakeEvent, EmscFeature, UsgsFeature } from '@/services/usgs/types.js';
 import { UsgsService } from '@/services/usgs/usgs-service.js';
-import { emscFixture } from '../helpers/usgs-fetch-stub.js';
+import { delayedResponse, emscFixture, hang, timedHang } from '../helpers/usgs-fetch-stub.js';
 
 function makeService(): EmscService {
   return new EmscService(
@@ -1050,5 +1051,270 @@ describe('EmscService.getEvent — lookup by EMSC unid (issue #53)', () => {
     // A per-attempt 45 s timeout retried would run to 90 s and more.
     expect(fetchMock.mock.calls.length).toBeGreaterThan(1);
     expect(Date.now() - started).toBeLessThanOrEqual(50_000);
+  });
+});
+
+describe('EmscService — timeout-expanding retries (issue #79)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  function serviceWithTimeout(timeoutMs: number): EmscService {
+    return new EmscService(
+      {} as AppConfig,
+      {} as StorageService,
+      'https://www.seismicportal.eu',
+      timeoutMs,
+    );
+  }
+
+  it.each([
+    {
+      name: 'searchEvents',
+      run: (svc: EmscService) => svc.searchEvents({ limit: 10 }, createMockContext()),
+      answer: () => jsonResponse([makeFeature('20260601_0000001', 5.2)]),
+    },
+    {
+      name: 'countEvents',
+      run: (svc: EmscService) => svc.countEvents({ minMagnitude: 4 }, createMockContext()),
+      answer: () => Response.json({ count: 142 }),
+    },
+  ])(
+    '$name expands attempt 2 to remainingMs after a local FetchTimeout',
+    async ({ run, answer }) => {
+      vi.useFakeTimers();
+      const durations: number[] = [];
+      let attempt = 0;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((_url: string, init?: RequestInit) => {
+          attempt += 1;
+          if (attempt === 1) return timedHang(durations, init);
+          return delayedResponse(25_000, answer, init);
+        }),
+      );
+
+      const pending = run(serviceWithTimeout(10_000));
+      await vi.runAllTimersAsync();
+      const result = await pending;
+
+      expect(attempt).toBe(2);
+      expect(durations).toEqual([10_000]);
+      expect(result).toBeDefined();
+    },
+  );
+
+  it.each([
+    ['HTTP 504', () => Promise.resolve(new Response('Gateway Timeout', { status: 504 }))],
+    ['HTTP 503', () => Promise.resolve(new Response('Service Unavailable', { status: 503 }))],
+    ['HTTP 408', () => Promise.resolve(new Response('Request Timeout', { status: 408 }))],
+    ['HTTP 425', () => Promise.resolve(new Response('Too Early', { status: 425 }))],
+    ['HTTP 429', () => Promise.resolve(new Response('Too Many Requests', { status: 429 }))],
+    ['HTML body', () => Promise.resolve(new Response('<!DOCTYPE html><html>busy</html>'))],
+    [
+      'dropped connection',
+      () =>
+        Promise.resolve(
+          new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode('{"type":'));
+                controller.error(new TypeError('terminated'));
+              },
+            }),
+          ),
+        ),
+    ],
+    ['network error', () => Promise.reject(new TypeError('fetch failed'))],
+  ])('keeps the per-attempt cap on retry after %s', async (_label, firstFailure) => {
+    vi.useFakeTimers();
+    const hungDurations: number[] = [];
+    let attempt = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init?: RequestInit) => {
+        attempt += 1;
+        if (attempt === 1) return firstFailure();
+        if (attempt === 2) return timedHang(hungDurations, init);
+        return Promise.resolve(jsonResponse([makeFeature('20260601_0000001', 4.5)]));
+      }),
+    );
+
+    const pending = serviceWithTimeout(10_000).searchEvents({ limit: 10 }, createMockContext());
+    await vi.runAllTimersAsync();
+    const result = await pending;
+
+    expect(attempt).toBe(3);
+    expect(hungDurations).toEqual([10_000]);
+    expect(result.count).toBe(1);
+  });
+
+  it('resets timeout expansion when HTTP 504 follows an earlier FetchTimeout, then re-expands', async () => {
+    vi.useFakeTimers();
+    const hungDurations: number[] = [];
+    let attempt = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init?: RequestInit) => {
+        attempt += 1;
+        if (attempt === 1) return timedHang(hungDurations, init);
+        if (attempt === 2) return Promise.resolve(new Response('Gateway Timeout', { status: 504 }));
+        if (attempt === 3) return timedHang(hungDurations, init);
+        return delayedResponse(
+          18_000,
+          () => jsonResponse([makeFeature('20260601_0000001', 6.4)]),
+          init,
+        );
+      }),
+    );
+
+    const pending = serviceWithTimeout(10_000).searchEvents({ limit: 10 }, createMockContext());
+    await vi.runAllTimersAsync();
+    const result = await pending;
+
+    expect(attempt).toBe(4);
+    expect(hungDurations).toEqual([10_000, 10_000]);
+    expect(result.events[0]?.id).toBe('20260601_0000001');
+  });
+
+  it('finishes a permanently hung upstream in 2 attempts at CALL_DEADLINE_MS under default 10s timeout', async () => {
+    vi.useFakeTimers();
+    const started = Date.now();
+    const durations: number[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init?: RequestInit) => timedHang(durations, init)),
+    );
+
+    const pending = serviceWithTimeout(10_000)
+      .searchEvents({ limit: 10 }, createMockContext())
+      .catch((e: unknown) => e);
+    await vi.runAllTimersAsync();
+    const err = await pending;
+
+    expect(Date.now() - started).toBeLessThanOrEqual(CALL_DEADLINE_MS);
+    expect(durations).toHaveLength(2);
+    expect(durations[0]).toBe(10_000);
+    expect(durations[1]).toBeGreaterThan(35_000);
+    expect(err).toMatchObject({
+      code: JsonRpcErrorCode.Timeout,
+      data: {
+        reason: 'retry_deadline_exceeded',
+        deadlineMs: CALL_DEADLINE_MS,
+        retryAttempts: 2,
+      },
+    });
+  });
+
+  it.each([50_000, 60_000])(
+    'expires in 1 attempt at CALL_DEADLINE_MS when REQUEST_TIMEOUT_MS (%s) >= deadlineMs',
+    async (timeoutMs) => {
+      vi.useFakeTimers();
+      const started = Date.now();
+      const durations: number[] = [];
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((_url: string, init?: RequestInit) => timedHang(durations, init)),
+      );
+
+      const pending = serviceWithTimeout(timeoutMs)
+        .countEvents({ minMagnitude: 4 }, createMockContext())
+        .catch((e: unknown) => e);
+      await vi.runAllTimersAsync();
+      const err = await pending;
+
+      expect(Date.now() - started).toBeLessThanOrEqual(CALL_DEADLINE_MS);
+      expect(durations).toEqual([CALL_DEADLINE_MS]);
+      expect(err).toMatchObject({
+        code: JsonRpcErrorCode.Timeout,
+        data: {
+          reason: 'retry_deadline_exceeded',
+          deadlineMs: CALL_DEADLINE_MS,
+          retryAttempts: 1,
+        },
+      });
+    },
+  );
+
+  it('degrades the follow-up count to countUnavailable when little deadline remains after a slow search retry', async () => {
+    vi.useFakeTimers();
+    const started = Date.now();
+    let searchAttempts = 0;
+    let countAttempts = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        if (url.pathname.endsWith('/count')) {
+          countAttempts += 1;
+          return hang(url, init);
+        }
+        searchAttempts += 1;
+        if (searchAttempts === 1) return hang(url, init);
+        return delayedResponse(
+          35_000,
+          () =>
+            jsonResponse([
+              makeFeature('20260601_0000001', 6.0),
+              makeFeature('20260601_0000002', 5.5),
+            ]),
+          init,
+        );
+      }),
+    );
+
+    const pending = serviceWithTimeout(10_000).searchEvents({ limit: 2 }, createMockContext());
+    await vi.runAllTimersAsync();
+    const result = await pending;
+
+    expect(Date.now() - started).toBeLessThanOrEqual(CALL_DEADLINE_MS);
+    expect(searchAttempts).toBe(2);
+    expect(countAttempts).toBe(1);
+    expect(result.count).toBe(2);
+    expect(result.totalCount).toBeUndefined();
+    expect(result.countUnavailable).toBe(true);
+  });
+
+  it('propagates caller cancellation immediately during an expanded retry attempt', async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    let attempt = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string | URL | Request, init?: RequestInit) => {
+        attempt += 1;
+        if (attempt === 2) {
+          setTimeout(() => controller.abort(), 15_000);
+        }
+        return hang(url, init);
+      }),
+    );
+
+    const pending = serviceWithTimeout(10_000)
+      .searchEvents({ limit: 10 }, createMockContext({ signal: controller.signal }))
+      .catch((e: unknown) => e);
+    await vi.runAllTimersAsync();
+    const err = await pending;
+
+    expect(attempt).toBe(2);
+    expect(err).toMatchObject({ code: JsonRpcErrorCode.RequestCancelled });
+  });
+
+  it('keeps single-event getEvent capped at REQUEST_TIMEOUT_MS across retries (non-goal)', async () => {
+    vi.useFakeTimers();
+    const durations: number[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init?: RequestInit) => timedHang(durations, init)),
+    );
+
+    const pending = serviceWithTimeout(10_000)
+      .getEvent('20190706_0000043', createMockContext())
+      .catch((e: unknown) => e);
+    await vi.runAllTimersAsync();
+    await pending;
+
+    expect(durations.slice(0, 3)).toEqual([10_000, 10_000, 10_000]);
   });
 });

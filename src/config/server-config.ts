@@ -43,7 +43,7 @@ const ServerConfigSchema = z.object({
     .max(120000)
     .default(10000)
     .describe(
-      'Per-attempt HTTP timeout in milliseconds. Every feed, search, count, and event call also runs under one 50-second total deadline across its requests and retries.',
+      'Initial per-attempt HTTP timeout in milliseconds. Every feed, search, count, and event call runs under one 50-second total deadline across its requests and retries; on feed, search, and count calls, a retry immediately after a local request timeout expands to the remaining call deadline.',
     ),
 });
 

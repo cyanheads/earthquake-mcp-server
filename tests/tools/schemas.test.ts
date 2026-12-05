@@ -6,10 +6,14 @@
 import { describe, expect, it } from 'vitest';
 import type { EarthquakeDetailOutput, EarthquakeEventOutput } from '@/mcp-server/tools/schemas.js';
 import {
+  DyfiPlacesSchema,
   EarthquakeDetailSchema,
   EarthquakeEventSchema,
   formatEvent,
   formatEventDetail,
+  formatEventIncludes,
+  PagerEstimatesSchema,
+  PagerVersionsSchema,
 } from '@/mcp-server/tools/schemas.js';
 
 const fullEvent: EarthquakeEventOutput = {
@@ -694,5 +698,248 @@ describe('EarthquakeDetailSchema — ShakeMap ground-motion units (issue #30)', 
     const text = formatEventDetail({ shakemap: { max_mmi: 4.2 } }).join('\n');
     expect(text).toContain('Max PGA: not published |');
     expect(text).not.toContain('not published g');
+  });
+});
+
+describe('EarthquakeDetailSchema & formatEventDetail — ground_failure estimates (issue #85)', () => {
+  const fullGroundFailure: NonNullable<EarthquakeDetailOutput['ground_failure']> = {
+    landslide_alert: 'orange',
+    landslide: {
+      aggregate_hazard: 59,
+      hazard_alert: 'orange',
+      hazard_1std: [50.73791641254111, 67.59232008309618],
+      population: 170,
+      population_alert: 'yellow',
+      population_1std: [155.03036125719635, 179.0264399783763],
+    },
+    liquefaction_alert: 'orange',
+    liquefaction: {
+      aggregate_hazard: 850,
+      hazard_alert: 'orange',
+      hazard_1std: [810.0862783499688, 889.6562945243137],
+      population: 30000,
+      population_alert: 'orange',
+      population_1std: [27389.767927527817, 33278.365410562896],
+    },
+  };
+
+  it('validates per-hazard ground_failure estimates and rejects malformed 1-std tuples', () => {
+    expect(EarthquakeDetailSchema.safeParse({ ground_failure: fullGroundFailure }).success).toBe(
+      true,
+    );
+    expect(
+      EarthquakeDetailSchema.safeParse({
+        ground_failure: { landslide: { hazard_1std: [1] } },
+      }).success,
+    ).toBe(false);
+    expect(
+      EarthquakeDetailSchema.safeParse({
+        ground_failure: { landslide: { population_1std: [1, 2, 3] } },
+      }).success,
+    ).toBe(false);
+  });
+
+  it('renders every ground_failure hazard and population value, alert, and 1-std pair', () => {
+    const text = formatEventDetail({ ground_failure: fullGroundFailure }).join('\n');
+    for (const fragment of [
+      'Landslide alert: orange',
+      'aggregate hazard: 59',
+      'hazard alert: orange',
+      '50.73791641254111',
+      '67.59232008309618',
+      'population: 170',
+      'population alert: yellow',
+      '155.03036125719635',
+      '179.0264399783763',
+      'Liquefaction alert: orange',
+      'aggregate hazard: 850',
+      '810.0862783499688',
+      '889.6562945243137',
+      'population: 30000',
+      '27389.767927527817',
+      '33278.365410562896',
+    ]) {
+      expect(text, `missing "${fragment}" from ground_failure output`).toContain(fragment);
+    }
+  });
+
+  it('renders zero-exposure green estimates with 0 values and no fabricated 1-std', () => {
+    const text = formatEventDetail({
+      ground_failure: {
+        landslide_alert: 'green',
+        landslide: {
+          aggregate_hazard: 0,
+          hazard_alert: 'green',
+          population: 0,
+          population_alert: 'green',
+        },
+        liquefaction_alert: 'green',
+        liquefaction: {
+          aggregate_hazard: 0,
+          hazard_alert: 'green',
+          population: 0,
+          population_alert: 'green',
+        },
+      },
+    }).join('\n');
+    expect(text).toContain('aggregate hazard: 0');
+    expect(text).toContain('population: 0');
+    expect(text).not.toContain('1-std');
+  });
+
+  it('renders a single hazard or estimates without overall alerts cleanly', () => {
+    const text = formatEventDetail({
+      ground_failure: {
+        landslide: { aggregate_hazard: 0.091, population: 34 },
+      },
+    }).join('\n');
+    expect(text).toContain(
+      'Landslide alert: not published (aggregate hazard: 0.091; population: 34)',
+    );
+    expect(text).toContain('Liquefaction alert: not published');
+  });
+
+  it('escapes markdown-special characters in ground_failure alert colors', () => {
+    const text = formatEventDetail({
+      ground_failure: {
+        landslide_alert: '*orange*',
+        landslide: { hazard_alert: 'a|b', population_alert: '<script>' },
+      },
+    }).join('\n');
+    expect(text).toContain('\\*orange\\*');
+    expect(text).toContain('a\\|b');
+    expect(text).toContain('\\<script>');
+  });
+});
+
+describe('EarthquakeDetailSchema & include schemas — dyfi_places and PAGER versions (issues #84, #86)', () => {
+  it('renders detail.losspager.version_updated only when published', () => {
+    const withTs = formatEventDetail({
+      losspager: {
+        alert_level: 'orange',
+        version_updated: '2026-11-03T16:39:48.986Z',
+        report_url: 'https://earthquake.usgs.gov/onepager.pdf',
+      },
+    }).join('\n');
+    expect(withTs).toContain(
+      '**PAGER:** Alert level: orange | Updated: 2026-11-03T16:39:48.986Z | Report:',
+    );
+
+    const withoutTs = formatEventDetail({
+      losspager: { alert_level: 'orange' },
+    }).join('\n');
+    expect(withoutTs).toContain('**PAGER:** Alert level: orange');
+    expect(withoutTs).not.toContain('Updated:');
+  });
+
+  it('validates DyfiPlacesSchema, PagerEstimatesSchema metadata, and PagerVersionsSchema', () => {
+    expect(
+      DyfiPlacesSchema.safeParse({
+        place_count: 1,
+        places: [
+          {
+            place: 'San Juan, PR 00926',
+            cdi: 4.7,
+            responses: 2,
+            distance_km: 1988,
+            latitude: 18.3469,
+            longitude: -66.06,
+            std_dev: 0.32,
+            suspect: true,
+          },
+        ],
+      }).success,
+    ).toBe(true);
+    expect(
+      DyfiPlacesSchema.safeParse({
+        place_count: 1,
+        places: [
+          {
+            place: 'Bad suspect',
+            cdi: 4.7,
+            responses: 2,
+            distance_km: 10,
+            latitude: 0,
+            longitude: 0,
+            suspect: false,
+          },
+        ],
+      }).success,
+    ).toBe(false);
+
+    expect(
+      PagerEstimatesSchema.safeParse({
+        version_updated: '2026-08-10T13:23:23.447Z',
+        alert_level: 'orange',
+        fatality: { level: 'orange', bins: [{ min: 0, max: 1, probability: 0.5 }] },
+        economic: { level: 'orange', bins: [{ min: 0, max: 1, probability: 0.5 }] },
+        exposure: { mmi: [5], population: [10], countries: [] },
+      }).success,
+    ).toBe(true);
+
+    expect(
+      PagerVersionsSchema.safeParse([
+        { version_updated: '2026-08-10T12:57:44.943Z', alert_level: 'pending' },
+        { version_updated: '2026-08-10T13:23:23.447Z', alert_level: 'orange' },
+      ]).success,
+    ).toBe(true);
+  });
+
+  it('renders dyfi_places and pager_versions tables and falls back to jsonBlock on line breaks', () => {
+    const tableText = formatEventIncludes({
+      dyfi_places: {
+        place_count: 2,
+        places: [
+          {
+            place: 'A|B',
+            cdi: 7.9,
+            responses: 1,
+            distance_km: 29,
+            latitude: 7.73,
+            longitude: -80.54,
+            std_dev: 0.33,
+            suspect: true,
+          },
+          {
+            place: 'San Juan, PR 00926',
+            cdi: 4.7,
+            responses: 2,
+            distance_km: 1988,
+            latitude: 18.3469,
+            longitude: -66.06,
+          },
+        ],
+      },
+      pager_versions: [
+        { version_updated: '2026-08-10T12:57:44.943Z', alert_level: 'pending' },
+        { version_updated: '2026-08-10T13:23:23.447Z', alert_level: 'orange' },
+      ],
+    }).join('\n');
+    expect(tableText).toContain('### DYFI intensities by place (2, highest CDI first)');
+    expect(tableText).toContain('| A\\|B | 7.9 | 1 | 29 | 7.73 | -80.54 | 0.33 | true |');
+    expect(tableText).toContain('| San Juan, PR 00926 | 4.7 | 2 | 1988 | 18.3469 | -66.06 |  |  |');
+    expect(tableText).toContain('### PAGER version history (2, oldest first)');
+    expect(tableText).toContain('| 2026-08-10T12:57:44.943Z | pending |');
+    expect(tableText).toContain('| 2026-08-10T13:23:23.447Z | orange |');
+
+    const jsonFallback = formatEventIncludes({
+      dyfi_places: {
+        place_count: 1,
+        places: [
+          {
+            place: 'Line 1\nLine 2',
+            cdi: 5,
+            responses: 1,
+            distance_km: 10,
+            latitude: 1,
+            longitude: 2,
+          },
+        ],
+      },
+      pager_versions: [{ version_updated: '2026-08-10T12:57:44.943Z', alert_level: 'a\nb' }],
+    }).join('\n');
+    expect(jsonFallback).toContain('```json');
+    expect(jsonFallback).toContain('Line 1\\nLine 2');
+    expect(jsonFallback).toContain('a\\nb');
   });
 });

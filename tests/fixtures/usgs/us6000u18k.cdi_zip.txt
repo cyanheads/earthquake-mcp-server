@@ -1,0 +1,8 @@
+# Columns: ZIP/Location,CDI,No. of responses,Hypocentral distance,Latitude,Longitude,Suspect?,Standard deviation,City,State[,cityid]
+"Macaracas::Los Santos::Panama",7.9,1,29,7.7300,-80.5400,0,0.330,"Macaracas","",city_2009:::89789
+"Atencingo::Puebla::Mexico",7.9,1,2280,18.5200,-98.6000,0,0.330,"Atencingo","",city_2009:::85671
+"Cerro Sombrero::Ngöbe Buglé::Panama",7.6,4,107,8.0500,-81.6200,0,0.302,"Cerro Sombrero","",city_2009:::89796
+"Las Minas::Herrera::Panama",7.5,7,23,7.8000,-80.7400,0,0.277,"Las Minas","",city_2009:::89754
+"78578",6.1,1,2695,26.0237,-97.3056,0,0.330,"Port Isabel","TX"
+"00926",4.7,2,1988,18.3469,-66.0600,0,0.320,"San Juan","PR"
+"00646",4.1,1,1975,18.4364,-66.2783,0,0.330,"Dorado","PR"

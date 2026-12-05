@@ -45,12 +45,14 @@ let mode:
   | 'normal'
   | '502'
   | '501'
+  | '504'
   | 'html'
-  | 'timeout'
+  | 'slow'
   | 'empty'
   | 'short'
   | { cancel: AbortController } = 'normal';
 let calls = 0;
+let slowAttempt = 0;
 let id = 0;
 let edited = false;
 let oversize = false;
@@ -106,7 +108,7 @@ beforeAll(async () => {
       mode.cancel.abort();
       return;
     }
-    if (mode === '502' || mode === '501') {
+    if (mode === '502' || mode === '501' || mode === '504') {
       res.writeHead(Number(mode));
       res.end('<html>PRIVATE_UPSTREAM_BODY</html>');
       return;
@@ -115,7 +117,30 @@ beforeAll(async () => {
       res.end('<html>PRIVATE_UPSTREAM_BODY</html>');
       return;
     }
-    if (mode === 'timeout') return;
+    if (mode === 'slow') {
+      slowAttempt += 1;
+      // Attempt 1 hangs past REQUEST_TIMEOUT_MS=1000 to trigger a local FetchTimeout;
+      // attempt 2 answers after 1500 ms (> REQUEST_TIMEOUT_MS, < remaining call deadline).
+      if (slowAttempt === 1) return;
+      const timer = setTimeout(() => {
+        if (res.destroyed || res.writableEnded) return;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(
+          JSON.stringify({
+            type: 'FeatureCollection',
+            features: Array.from({ length: 140 }, (_, index) => feature(index, false)),
+            metadata: {
+              generated: 1767225600000,
+              count: 140,
+              url: 'https://earthquake.usgs.gov/feed',
+            },
+          }),
+        );
+      }, 1500);
+      timer.unref();
+      req.on('close', () => clearTimeout(timer));
+      return;
+    }
     res.setHeader('Content-Type', 'application/json');
     if (url.pathname === '/usgs/fdsnws/event/1/application.json') {
       res.end(fixture('application.json'));
@@ -653,7 +678,7 @@ describe('paging wire', () => {
       oversize = false;
     }
   });
-  it.each(['502', '501', 'html', 'timeout'] as const)(
+  it.each(['502', '501', '504', 'html'] as const)(
     'maps real %s fetch failures to safe resource errors',
     async (failure) => {
       mode = failure;
@@ -661,9 +686,9 @@ describe('paging wire', () => {
       try {
         const reply = await resource('earthquake://feed/all/hour');
         expect(reply.error).toMatchObject({
-          code: failure === 'timeout' ? -32004 : -32000,
+          code: failure === '504' ? -32004 : -32000,
           data: {
-            reason: failure === 'timeout' ? 'feed_timeout' : 'feed_unavailable',
+            reason: failure === '504' ? 'feed_timeout' : 'feed_unavailable',
             recovery: { hint: expect.any(String) },
           },
         });
@@ -676,12 +701,28 @@ describe('paging wire', () => {
           expect(JSON.stringify(reply.error)).toContain('source=emsc');
         }
         if (failure === '502') expect(reply.error!.data.status).toBe(502);
+        // HTTP 504 maps to Timeout without FetchTimeout, so retries stay capped and exhaust all 4 attempts.
+        if (failure === '504') expect(calls - before).toBe(4);
       } finally {
         mode = 'normal';
       }
     },
     25000,
   );
+  it('recovers over real stdio when a retry answers slower than REQUEST_TIMEOUT_MS (issue #79)', async () => {
+    mode = 'slow';
+    slowAttempt = 0;
+    const before = calls;
+    try {
+      const reply = await resource('earthquake://feed/all/hour');
+      expect(reply.error).toBeUndefined();
+      expect(resourceData(reply)).toMatchObject({ count: 100, totalCount: 140, truncated: true });
+      expect(calls - before).toBe(2);
+    } finally {
+      mode = 'normal';
+      slowAttempt = 0;
+    }
+  }, 25000);
   it('keeps real resource fetch cancellation distinct and stops retries', async () => {
     const base = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
     initUsgsService({} as AppConfig, createInMemoryStorage(), `${base}/usgs`, 1000);

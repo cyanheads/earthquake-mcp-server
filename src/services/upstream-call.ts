@@ -1,13 +1,17 @@
 /**
  * @fileoverview Call plumbing shared by the USGS and EMSC services — the per-call
- * deadline, the HTML-body guard, reading and parsing a 2xx body, the retry predicate,
- * the labelled request context, and the cancellation test.
+ * deadline, timeout-expanding retries, the HTML-body guard, reading and parsing a 2xx body,
+ * the retry predicate, the labelled request context, and the cancellation test.
  * @module services/upstream-call
  */
 
 import type { Context } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError, serviceUnavailable } from '@cyanheads/mcp-ts-core/errors';
-import { defaultIsTransient, requestContextService } from '@cyanheads/mcp-ts-core/utils';
+import {
+  defaultIsTransient,
+  type RetryAttempt,
+  requestContextService,
+} from '@cyanheads/mcp-ts-core/utils';
 
 /**
  * Total budget for one tool call's upstream work — every request, retry, and backoff
@@ -136,4 +140,39 @@ export function isCancellation(err: unknown, ctx: Context): boolean {
     ctx.signal?.aborted === true ||
     (err instanceof McpError && err.code === JsonRpcErrorCode.RequestCancelled)
   );
+}
+
+/**
+ * Whether an error came from `fetchWithTimeout`'s own per-attempt timer, rather than an HTTP
+ * status (408, 425, and 504 also map to `Timeout`, with `errorSource: 'FetchHttpError'`) or an
+ * external deadline (`FetchSignalTimeout`).
+ */
+export function isAttemptTimeout(error: unknown): boolean {
+  return (
+    error instanceof McpError &&
+    error.code === JsonRpcErrorCode.Timeout &&
+    error.data?.errorSource === 'FetchTimeout'
+  );
+}
+
+/**
+ * Wrap a `withRetry` attempt callback so attempt 1 caps at `Math.min(timeoutMs, remainingMs)`,
+ * an attempt immediately following a local `FetchTimeout` expands to `remainingMs`, and any
+ * other failure (5xx including 504, 408/425, 429, HTML body, dropped connection, or network
+ * error) resets the next retry back to the per-attempt cap.
+ */
+export function withTimeoutExpansion<T>(
+  timeoutMs: number,
+  fn: (attempt: { signal: AbortSignal; timeoutMs: number }) => Promise<T>,
+): (attempt: RetryAttempt) => Promise<T> {
+  let expandNext = false;
+  return async ({ signal, remainingMs }) => {
+    const attemptTimeoutMs = expandNext ? remainingMs : Math.min(timeoutMs, remainingMs);
+    try {
+      return await fn({ signal, timeoutMs: attemptTimeoutMs });
+    } catch (err) {
+      expandNext = isAttemptTimeout(err);
+      throw err;
+    }
+  };
 }

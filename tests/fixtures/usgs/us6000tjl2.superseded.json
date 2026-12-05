@@ -1,0 +1,272 @@
+{
+  "type": "Feature",
+  "id": "us6000tjl2",
+  "geometry": {
+    "type": "Point",
+    "coordinates": [-76.2558, 4.8601, 116.13]
+  },
+  "properties": {
+    "mag": 7.4,
+    "place": "4 km SSW of San José del Palmar, Colombia",
+    "time": 1786365268828,
+    "updated": 1796323810394,
+    "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us6000tjl2",
+    "felt": 1257,
+    "cdi": 9.1,
+    "mmi": 8.203,
+    "alert": "red",
+    "status": "reviewed",
+    "tsunami": 0,
+    "sig": 2910,
+    "net": "us",
+    "code": "6000tjl2",
+    "ids": ",us6000tjl2,usauto6000tjl2,attjk09g,pt26222000,",
+    "magType": "mww",
+    "type": "earthquake",
+    "title": "M 7.4 - 4 km SSW of San José del Palmar, Colombia",
+    "products": {
+      "losspager": [
+        {
+          "id": "urn:usgs-product:us:losspager:us6000tjl2:1788821915886",
+          "type": "losspager",
+          "code": "us6000tjl2",
+          "source": "us",
+          "updateTime": 1788821915886,
+          "status": "UPDATE",
+          "preferredWeight": 158,
+          "properties": { "alertlevel": "red" },
+          "contents": {
+            "onepager.pdf": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1788821915886/onepager.pdf"
+            },
+            "json/alerts.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1788821915886/json/alerts.json"
+            },
+            "json/exposures.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1788821915886/json/exposures.json"
+            },
+            "json/comments.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1788821915886/json/comments.json"
+            }
+          }
+        },
+        {
+          "id": "urn:usgs-product:us:losspager:us6000tjl2:1788275013678",
+          "type": "losspager",
+          "code": "us6000tjl2",
+          "source": "us",
+          "updateTime": 1788275013678,
+          "status": "UPDATE",
+          "preferredWeight": 158,
+          "properties": { "alertlevel": "red" },
+          "contents": {
+            "onepager.pdf": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1788275013678/onepager.pdf"
+            },
+            "json/alerts.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1788275013678/json/alerts.json"
+            },
+            "json/exposures.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1788275013678/json/exposures.json"
+            },
+            "json/comments.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1788275013678/json/comments.json"
+            }
+          }
+        },
+        {
+          "id": "urn:usgs-product:us:losspager:us6000tjl2:1787357796161",
+          "type": "losspager",
+          "code": "us6000tjl2",
+          "source": "us",
+          "updateTime": 1787357796161,
+          "status": "UPDATE",
+          "preferredWeight": 158,
+          "properties": { "alertlevel": "red" },
+          "contents": {
+            "onepager.pdf": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1787357796161/onepager.pdf"
+            },
+            "json/alerts.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1787357796161/json/alerts.json"
+            },
+            "json/exposures.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1787357796161/json/exposures.json"
+            },
+            "json/comments.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1787357796161/json/comments.json"
+            }
+          }
+        },
+        {
+          "id": "urn:usgs-product:us:losspager:us6000tjl2:1786452203828",
+          "type": "losspager",
+          "code": "us6000tjl2",
+          "source": "us",
+          "updateTime": 1786452203828,
+          "status": "UPDATE",
+          "preferredWeight": 158,
+          "properties": { "alertlevel": "red" },
+          "contents": {
+            "onepager.pdf": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786452203828/onepager.pdf"
+            },
+            "json/alerts.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786452203828/json/alerts.json"
+            },
+            "json/exposures.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786452203828/json/exposures.json"
+            },
+            "json/comments.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786452203828/json/comments.json"
+            }
+          }
+        },
+        {
+          "id": "urn:usgs-product:us:losspager:us6000tjl2:1786373000964",
+          "type": "losspager",
+          "code": "us6000tjl2",
+          "source": "us",
+          "updateTime": 1786373000964,
+          "status": "UPDATE",
+          "preferredWeight": 158,
+          "properties": { "alertlevel": "orange" },
+          "contents": {
+            "onepager.pdf": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786373000964/onepager.pdf"
+            },
+            "json/alerts.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786373000964/json/alerts.json"
+            },
+            "json/exposures.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786373000964/json/exposures.json"
+            },
+            "json/comments.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786373000964/json/comments.json"
+            }
+          }
+        },
+        {
+          "id": "urn:usgs-product:us:losspager:us6000tjl2:1786371162354",
+          "type": "losspager",
+          "code": "us6000tjl2",
+          "source": "us",
+          "updateTime": 1786371162354,
+          "status": "UPDATE",
+          "preferredWeight": 158,
+          "properties": { "alertlevel": "orange" },
+          "contents": {
+            "onepager.pdf": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786371162354/onepager.pdf"
+            },
+            "json/alerts.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786371162354/json/alerts.json"
+            },
+            "json/exposures.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786371162354/json/exposures.json"
+            },
+            "json/comments.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786371162354/json/comments.json"
+            }
+          }
+        },
+        {
+          "id": "urn:usgs-product:us:losspager:us6000tjl2:1786370721338",
+          "type": "losspager",
+          "code": "us6000tjl2",
+          "source": "us",
+          "updateTime": 1786370721338,
+          "status": "UPDATE",
+          "preferredWeight": 158,
+          "properties": { "alertlevel": "orange" },
+          "contents": {
+            "onepager.pdf": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786370721338/onepager.pdf"
+            },
+            "json/alerts.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786370721338/json/alerts.json"
+            },
+            "json/exposures.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786370721338/json/exposures.json"
+            },
+            "json/comments.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786370721338/json/comments.json"
+            }
+          }
+        },
+        {
+          "id": "urn:usgs-product:us:losspager:us6000tjl2:1786368203447",
+          "type": "losspager",
+          "code": "us6000tjl2",
+          "source": "us",
+          "updateTime": 1786368203447,
+          "status": "UPDATE",
+          "preferredWeight": 158,
+          "properties": { "alertlevel": "orange" },
+          "contents": {
+            "onepager.pdf": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786368203447/onepager.pdf"
+            },
+            "json/alerts.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786368203447/json/alerts.json"
+            },
+            "json/exposures.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786368203447/json/exposures.json"
+            },
+            "json/comments.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786368203447/json/comments.json"
+            }
+          }
+        },
+        {
+          "id": "urn:usgs-product:us:losspager:us6000tjl2:1786367042354",
+          "type": "losspager",
+          "code": "us6000tjl2",
+          "source": "us",
+          "updateTime": 1786367042354,
+          "status": "UPDATE",
+          "preferredWeight": 158,
+          "properties": { "alertlevel": "pending" },
+          "contents": {
+            "onepager.pdf": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786367042354/onepager.pdf"
+            },
+            "json/alerts.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786367042354/json/alerts.json"
+            },
+            "json/exposures.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786367042354/json/exposures.json"
+            },
+            "json/comments.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786367042354/json/comments.json"
+            }
+          }
+        },
+        {
+          "id": "urn:usgs-product:us:losspager:us6000tjl2:1786366664943",
+          "type": "losspager",
+          "code": "us6000tjl2",
+          "source": "us",
+          "updateTime": 1786366664943,
+          "status": "UPDATE",
+          "preferredWeight": 158,
+          "properties": { "alertlevel": "pending" },
+          "contents": {
+            "onepager.pdf": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786366664943/onepager.pdf"
+            },
+            "json/alerts.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786366664943/json/alerts.json"
+            },
+            "json/exposures.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786366664943/json/exposures.json"
+            },
+            "json/comments.json": {
+              "url": "https://earthquake.usgs.gov/product/losspager/us6000tjl2/us/1786366664943/json/comments.json"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

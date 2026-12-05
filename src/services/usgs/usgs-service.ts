@@ -25,9 +25,12 @@ import {
   malformedResponse,
   parseJsonBody,
   readResponseText,
+  withTimeoutExpansion,
 } from '../upstream-call.js';
+import { parseEventId } from './event-id.js';
 import { loadEventIncludes, normalizeIncludeGroups } from './event-includes.js';
 import { projectMomentTensor } from './moment-tensor.js';
+import { productUpdateTimeIso } from './pager-estimates.js';
 import { maybe, num } from './product-fields.js';
 import { shakeMapMaxima } from './shakemap-maxima.js';
 import type {
@@ -36,6 +39,8 @@ import type {
   EarthquakeQueryParams,
   EventIncludeGroup,
   EventIncludes,
+  GroundFailureHazardEstimate,
+  PagerVersion,
   UsgsCountResponse,
   UsgsDyfiProperties,
   UsgsFeature,
@@ -175,6 +180,42 @@ function group<T extends object>(fields: T): T | undefined {
 }
 
 /**
+ * Parse an upstream `"low, high"` 1-std interval string into a finite 2-tuple.
+ * Absent, blank, `"None"` (USGS's zero-exposure placeholder), wrong segment counts,
+ * or non-finite values yield undefined.
+ */
+function numPair(value: string | undefined): [number, number] | undefined {
+  if (value == null) return;
+  const parts = value.split(',');
+  if (parts.length !== 2) return;
+  const low = num(parts[0]);
+  const high = num(parts[1]);
+  if (low === undefined || high === undefined) return;
+  return [low, high];
+}
+
+/** Keep a nonblank upstream string property; absent or blank yields undefined. */
+function nonBlank(value: string | undefined): string | undefined {
+  return value != null && value.trim().length > 0 ? value : undefined;
+}
+
+/** Project one ground-failure hazard's aggregate hazard and population estimates. */
+function projectGroundFailureHazard(
+  props: UsgsGroundFailureProperties | undefined,
+  hazard: 'landslide' | 'liquefaction',
+): GroundFailureHazardEstimate | undefined {
+  if (!props) return;
+  return group({
+    ...maybe('aggregate_hazard', num(props[`${hazard}-hazard-alert-value`])),
+    ...maybe('hazard_alert', nonBlank(props[`${hazard}-hazard-alert-color`])),
+    ...maybe('hazard_1std', numPair(props[`${hazard}-hazard-1std`])),
+    ...maybe('population', num(props[`${hazard}-population-alert-value`])),
+    ...maybe('population_alert', nonBlank(props[`${hazard}-population-alert-color`])),
+    ...maybe('population_1std', numPair(props[`${hazard}-population-1std`])),
+  });
+}
+
+/**
  * Project the `products` blob USGS attaches to a single-event response into flat,
  * named fields. Groups the event does not carry are omitted, never nulled — a bare
  * automatic event usually has only `origin` and `phase-data`. Nothing here costs a
@@ -200,6 +241,7 @@ function projectDetail(
       'losspager',
       group({
         ...maybe('alert_level', pager?.properties?.alertlevel),
+        ...maybe('version_updated', productUpdateTimeIso(pager?.updateTime)),
         ...maybe('report_url', contentUrl(pager, 'onepager.pdf')),
       }),
     ),
@@ -228,7 +270,9 @@ function projectDetail(
       'ground_failure',
       group({
         ...maybe('landslide_alert', failureProps?.['landslide-alert']),
+        ...maybe('landslide', projectGroundFailureHazard(failureProps, 'landslide')),
         ...maybe('liquefaction_alert', failureProps?.['liquefaction-alert']),
+        ...maybe('liquefaction', projectGroundFailureHazard(failureProps, 'liquefaction')),
       }),
     ),
     ...maybe(
@@ -279,16 +323,11 @@ export class UsgsService {
     const reqCtx = makeReqCtx('UsgsService.getFeed', ctx);
 
     return withRetry(
-      async ({ signal, remainingMs }) => {
-        const response = await fetchWithTimeout(
-          feedUrl,
-          Math.min(this.timeoutMs, remainingMs),
-          reqCtx,
-          {
-            signal,
-            headers: { Accept: 'application/json' },
-          },
-        );
+      withTimeoutExpansion(this.timeoutMs, async ({ signal, timeoutMs }) => {
+        const response = await fetchWithTimeout(feedUrl, timeoutMs, reqCtx, {
+          signal,
+          headers: { Accept: 'application/json' },
+        });
 
         // fetchWithTimeout throws a status-mapped McpError on any non-2xx before
         // returning, so a Response here is always 2xx.
@@ -309,7 +348,7 @@ export class UsgsService {
           count: data.metadata.count,
           feedUrl: data.metadata.url ?? feedUrl,
         };
-      },
+      }),
       {
         operation: 'UsgsService.getFeed',
         deadlineMs: CALL_DEADLINE_MS,
@@ -346,16 +385,11 @@ export class UsgsService {
     const deadline = Date.now() + CALL_DEADLINE_MS;
 
     const result = await withRetry(
-      async ({ signal, remainingMs }) => {
-        const response = await fetchWithTimeout(
-          url,
-          Math.min(this.timeoutMs, remainingMs),
-          reqCtx,
-          {
-            signal,
-            headers: { Accept: 'application/json' },
-          },
-        );
+      withTimeoutExpansion(this.timeoutMs, async ({ signal, timeoutMs }) => {
+        const response = await fetchWithTimeout(url, timeoutMs, reqCtx, {
+          signal,
+          headers: { Accept: 'application/json' },
+        });
 
         // fetchWithTimeout throws a status-mapped McpError on any non-2xx before
         // returning, so a Response here is always 2xx.
@@ -371,7 +405,7 @@ export class UsgsService {
           events,
           count: events.length,
         };
-      },
+      }),
       {
         operation: 'UsgsService.searchEvents',
         deadlineMs: CALL_DEADLINE_MS,
@@ -427,11 +461,17 @@ export class UsgsService {
     eventId: string,
     ctx: Context,
     include: readonly EventIncludeGroup[] = [],
+    pagerVersion: PagerVersion = 'latest',
   ): Promise<{ event: EarthquakeEvent; detail?: EarthquakeEventDetail } & EventIncludes> {
     eventId = eventId.trim();
     if (eventId.length === 0) {
       throw validationError('Provide a nonblank USGS event ID from a feed or search result.');
     }
+    const parsedId = parseEventId(eventId);
+    if (!parsedId.ok) {
+      throw validationError(parsedId.message);
+    }
+    eventId = parsedId.eventId;
     const groups = normalizeIncludeGroups(include);
     const deadline = Date.now() + CALL_DEADLINE_MS;
     const url = `${this.baseUrl}/fdsnws/event/1/query?eventid=${encodeURIComponent(eventId)}&format=geojson`;
@@ -505,6 +545,11 @@ export class UsgsService {
             products,
             (contentUrl) => this.fetchProductText(contentUrl, ctx, deadline),
             ctx,
+            {
+              pagerVersion,
+              fetchSupersededProducts: () =>
+                this.fetchSupersededProducts(feature.id, ctx, deadline),
+            },
           )
         : {};
     return {
@@ -512,6 +557,66 @@ export class UsgsService {
       ...(detail ? { detail } : {}),
       ...includes,
     };
+  }
+
+  /**
+   * Fetch the `includesuperseded=true` event detail within what remains of the lookup's
+   * deadline so PAGER version selection can inspect superseded `losspager` entries.
+   */
+  private async fetchSupersededProducts(
+    canonicalId: string,
+    ctx: Context,
+    deadline: number,
+  ): Promise<Record<string, UsgsProduct[] | undefined> | undefined> {
+    const budgetMs = deadline - Date.now();
+    if (budgetMs <= 0) {
+      throw new McpError(
+        JsonRpcErrorCode.Timeout,
+        'No time left for the superseded event request.',
+      );
+    }
+    const url = `${this.baseUrl}/fdsnws/event/1/query?eventid=${encodeURIComponent(canonicalId)}&format=geojson&includesuperseded=true`;
+    const reqCtx = makeReqCtx('UsgsService.getEventSuperseded', ctx);
+    const feature = await withRetry(
+      async ({ signal, remainingMs }) => {
+        const response = await fetchWithTimeout(
+          url,
+          Math.min(this.timeoutMs, remainingMs),
+          reqCtx,
+          {
+            signal,
+            headers: { Accept: 'application/json' },
+          },
+        );
+        const text = await readResponseText(response, 'USGS');
+        if (HTML_BODY.test(text)) {
+          throw serviceUnavailable('USGS returned HTML instead of GeoJSON.', {
+            eventId: canonicalId,
+          });
+        }
+        const raw = parseJsonBody(text, 'USGS', isEventDocument);
+        if (raw.type !== 'Feature' || !isFeature(raw) || typeof raw.id !== 'string') {
+          throw malformedResponse('USGS');
+        }
+        const expected = canonicalId.toLowerCase();
+        if (
+          raw.id.toLowerCase() !== expected &&
+          !raw.properties.ids?.split(',').some((id) => id.trim().toLowerCase() === expected)
+        ) {
+          throw malformedResponse('USGS');
+        }
+        return raw;
+      },
+      {
+        operation: 'UsgsService.getEventSuperseded',
+        deadlineMs: budgetMs,
+        isTransient: isTransientUpstream,
+        context: reqCtx,
+        baseDelayMs: 1000,
+        signal: ctx.signal,
+      },
+    );
+    return feature.properties.products;
   }
 
   /**
@@ -617,16 +722,11 @@ export class UsgsService {
     const reqCtx = makeReqCtx('UsgsService.countEvents', ctx);
 
     return withRetry(
-      async ({ signal, remainingMs }) => {
-        const response = await fetchWithTimeout(
-          url,
-          Math.min(this.timeoutMs, remainingMs),
-          reqCtx,
-          {
-            signal,
-            headers: { Accept: 'application/json' },
-          },
-        );
+      withTimeoutExpansion(this.timeoutMs, async ({ signal, timeoutMs }) => {
+        const response = await fetchWithTimeout(url, timeoutMs, reqCtx, {
+          signal,
+          headers: { Accept: 'application/json' },
+        });
 
         // fetchWithTimeout throws a status-mapped McpError on any non-2xx before
         // returning, so a Response here is always 2xx.
@@ -642,7 +742,7 @@ export class UsgsService {
           maxAllowed,
           exceedsLimit: data.count > maxAllowed,
         };
-      },
+      }),
       {
         operation: 'UsgsService.countEvents',
         deadlineMs,

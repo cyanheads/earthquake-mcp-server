@@ -8,13 +8,14 @@ import { resource, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 import { EarthquakeDetailSchema, EarthquakeEventSchema } from '@/mcp-server/tools/schemas.js';
 import { getEmscService, isEmscEventId } from '@/services/emsc/emsc-service.js';
+import { parseEventId } from '@/services/usgs/event-id.js';
 import { getUsgsService, type UsgsService } from '@/services/usgs/usgs-service.js';
 
 export const earthquakeEventResource = resource('earthquake://event/{event_id}', {
   name: 'earthquake-event',
   title: 'Earthquake Event',
   description:
-    'Earthquake event detail by USGS event ID or EMSC event ID (e.g. "20190706_0000043") as injectable context. Returns the normalized event; a USGS event adds the analysis products only the single-event response holds: PAGER alert, ShakeMap ground motion, DYFI felt reports, focal mechanism from a moment tensor or a standalone focal-mechanism product, ground-failure alerts, origin quality, and finite-fault rupture dimensions. Groups with no projected field are omitted; EMSC publishes none of them. Use event IDs from earthquake_get_feed or earthquake_search_events results.',
+    'Earthquake event detail by USGS event ID, percent-encoded USGS event page URL (https://earthquake.usgs.gov/earthquakes/eventpage/<id>), or EMSC event ID (e.g. "20190706_0000043") as injectable context. Returns the normalized event; a USGS event adds the analysis products only the single-event response holds: PAGER alert, ShakeMap ground motion, DYFI felt reports, focal mechanism from a moment tensor or a standalone focal-mechanism product, ground-failure alerts with aggregate hazard and population exposure estimates, origin quality, and finite-fault rupture dimensions. Groups with no projected field are omitted; EMSC publishes none of them. Use event IDs or USGS event URLs from earthquake_get_feed or earthquake_search_events results.',
   mimeType: 'application/json',
 
   params: z.object({
@@ -29,9 +30,22 @@ export const earthquakeEventResource = resource('earthquake://event/{event_id}',
           return z.NEVER;
         }
       })
-      .pipe(z.string().trim().min(1, 'Provide a nonblank event ID from a feed or search result.'))
+      .pipe(
+        z
+          .string()
+          .trim()
+          .min(1, 'Provide a nonblank event ID from a feed or search result.')
+          .transform((value, ctx) => {
+            const parsed = parseEventId(value);
+            if (!parsed.ok) {
+              ctx.addIssue({ code: 'custom', message: parsed.message });
+              return z.NEVER;
+            }
+            return parsed.eventId;
+          }),
+      )
       .describe(
-        'USGS event ID, e.g. "us6000sznj" or "hv74966427", or EMSC event ID, e.g. "20190706_0000043".',
+        'USGS event ID (e.g. "us6000sznj" or "hv74966427"), percent-encoded USGS event page URL (https://earthquake.usgs.gov/earthquakes/eventpage/<id>), or EMSC event ID (e.g. "20190706_0000043").',
       ),
   }),
 

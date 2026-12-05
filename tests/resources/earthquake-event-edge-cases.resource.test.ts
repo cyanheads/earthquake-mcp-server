@@ -62,6 +62,48 @@ describe('earthquakeEventResource — params schema', () => {
     const params = earthquakeEventResource.params!.parse({ event_id: 'ci38457511' });
     expect(params.event_id).toBe('ci38457511');
   });
+
+  it.each([
+    [
+      encodeURIComponent('https://earthquake.usgs.gov/earthquakes/eventpage/ci38457511'),
+      'ci38457511',
+    ],
+    [
+      encodeURIComponent(
+        'https://earthquake.usgs.gov/earthquakes/eventpage/ci38457511/dyfi/intensity?x=1#y',
+      ),
+      'ci38457511',
+    ],
+    [
+      encodeURIComponent('HTTPS://EARTHQUAKE.USGS.GOV/earthquakes/eventpage/ci38457511/'),
+      'ci38457511',
+    ],
+    [
+      encodeURIComponent('earthquake.usgs.gov/earthquakes/eventpage/ci38457511/executive'),
+      'ci38457511',
+    ],
+  ])('extracts event_id from percent-encoded USGS URL %s (issue #83)', (event_id, expected) => {
+    expect(earthquakeEventResource.params!.parse({ event_id }).event_id).toBe(expected);
+  });
+
+  it.each([
+    encodeURIComponent('https://example.com/eventpage/ci38457511'),
+    encodeURIComponent('https://earthquake.usgs.gov/earthquakes/eventpage/'),
+    encodeURIComponent('https://earthquake.usgs.gov/earthquakes/eventpage/..'),
+    encodeURIComponent('https://user:pass@earthquake.usgs.gov/earthquakes/eventpage/ci38457511'),
+    encodeURIComponent('https://earthquake.usgs.gov:443/earthquakes/eventpage/ci38457511'),
+    encodeURIComponent('ftp://earthquake.usgs.gov/earthquakes/eventpage/ci38457511'),
+    encodeURIComponent('earthquake.usgs.gov/earthquakes/map/'),
+    encodeURIComponent('https://earthquake.usgs.gov/earthquakes/eventpage/20190706_0000043'),
+  ])('rejects percent-encoded invalid URL %s naming the accepted form (issue #83)', (event_id) => {
+    const parsed = earthquakeEventResource.params!.safeParse({ event_id });
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) {
+      expect(parsed.error.issues[0]?.message).toContain(
+        'https://earthquake.usgs.gov/earthquakes/eventpage/<id>',
+      );
+    }
+  });
 });
 
 describe('earthquakeEventResource — handler behavior', () => {

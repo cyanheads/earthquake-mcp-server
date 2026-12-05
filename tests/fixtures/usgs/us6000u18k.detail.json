@@ -50,6 +50,12 @@
           },
           "preferredWeight": 158,
           "contents": {
+            "cdi_zip.txt": {
+              "contentType": "text/plain",
+              "lastModified": 1793155235000,
+              "length": 29874,
+              "url": "https://earthquake.usgs.gov/product/dyfi/us6000u18k/us/1793155236371/cdi_zip.txt"
+            },
             "us6000u18k_ciim.jpg": {
               "contentType": "image/jpeg",
               "lastModified": 1793155235000,
