@@ -8,6 +8,7 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 import {
   AftershockForecastSchema,
+  AftershockForecastsSchema,
   DyfiPlacesSchema,
   EarthquakeDetailSchema,
   EarthquakeEventSchema,
@@ -24,12 +25,17 @@ import {
 import { getEmscService, isEmscEventId } from '@/services/emsc/emsc-service.js';
 import { parseEventId } from '@/services/usgs/event-id.js';
 import { normalizeIncludeGroups, unpublishedIncludes } from '@/services/usgs/event-includes.js';
-import { EVENT_INCLUDE_GROUPS } from '@/services/usgs/types.js';
+import {
+  EVENT_INCLUDE_GROUPS,
+  type ForecastVersion,
+  type PagerVersion,
+} from '@/services/usgs/types.js';
 import { getUsgsService, type UsgsService } from '@/services/usgs/usgs-service.js';
 
 export const earthquakeGetEvent = tool('earthquake_get_event', {
   title: 'Get Earthquake Event Detail',
-  description: `Fetch one earthquake by event ID: a USGS ID, a USGS event page URL (https://earthquake.usgs.gov/earthquakes/eventpage/<id>), or an EMSC ID (an origin date and seven-digit sequence, e.g. "20190706_0000043"). Returns the same normalized event a search result carries. For a USGS event it adds a projection of the analysis products only the single-event response holds: PAGER impact alert, version timestamp, and report link, ShakeMap peak intensity and ground motion, DYFI felt-report totals, focal mechanism from a moment tensor or a standalone focal-mechanism product, landslide and liquefaction alerts with aggregate hazard and population exposure estimates, origin quality (azimuthal gap, station count, location uncertainty, depth type), and finite-fault rupture dimensions. Product groups are omitted when no projected field is available — a small automatic event typically carries only origin quality, while a large reviewed one has most of it. Opt into more with include: alternative origin solutions, magnitude solutions, phase arrivals, the USGS aftershock forecast, PAGER loss estimates and population exposure (with optional pager_version "latest", "first", or "all" for chronological version history), or per-place DYFI intensities (dyfi_places); a requested group that is not returned is listed in unavailable_includes. EMSC publishes none of these products, so an EMSC event has no detail and lists every requested group as not_published. Event IDs and USGS event URLs appear in the "id" and "event_url" fields of earthquake_get_feed and earthquake_search_events results; a USGS event's associated_ids are also accepted.`,
+  description:
+    'Get one event by USGS ID, USGS event page URL, or EMSC ID. For USGS, also returns available PAGER, ShakeMap, DYFI, focal mechanism, ground failure, preferred origin, and finite-fault summaries. Small automatic events often have only origin quality. Large reviewed events usually have more. Use include for additional products. EMSC returns the normalized event and marks requested groups not_published. Get IDs and event URLs from earthquake_get_feed or earthquake_search_events. USGS associated_ids also work.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
 
   input: z.object({
@@ -46,58 +52,73 @@ export const earthquakeGetEvent = tool('earthquake_get_event', {
         return parsed.eventId;
       })
       .describe(
-        'USGS event ID (e.g. "hv74966427" or "us6000sznj"), USGS event page URL (https://earthquake.usgs.gov/earthquakes/eventpage/<id>, with optional tab path, query, or fragment), or EMSC event ID (e.g. "20190706_0000043"). Found in the "id" and "event_url" fields of earthquake_get_feed and earthquake_search_events results.',
+        'USGS ID (e.g. us6000sznj), USGS event page URL (https://earthquake.usgs.gov/earthquakes/eventpage/<id>, optional tab path, query or fragment), or EMSC origin date plus seven-digit ID (e.g. 20190706_0000043).',
       ),
     include: z
       .array(z.enum(EVENT_INCLUDE_GROUPS))
       .optional()
       .describe(
-        'Optional groups: origins (every contributed origin solution, no extra request), magnitudes and arrivals (one shared phase-data download; every arrival of the preferred origin, nearest first), aftershock_forecast (one extra request), pager (fatality and economic-loss brackets with probabilities, and people exposed at each intensity by country; two or three extra requests, or version history with pager_version), dyfi_places (per-place DYFI intensities from cdi_zip.txt sorted by CDI descending; one extra request, unpaged and sizable on widely felt events). Omit for the default response.',
+        'Optional USGS groups. Origins require no extra download; magnitudes and arrivals share a download. Forecasts add a download per version. PAGER estimates add latency for loss and exposure data. DYFI places add a download and can be large on widely felt events. Omit for the default response.',
+      ),
+    forecast_version: z
+      .enum(['latest', 'first', 'all'])
+      .optional()
+      .describe(
+        'Requires aftershock_forecast in include. latest (default): preferred forecast. first or all add history lookup latency: first returns the earliest published revision; all returns chronological aftershock_forecasts.',
       ),
     pager_version: z
       .enum(['latest', 'first', 'all'])
       .optional()
       .describe(
-        'Which PAGER version to read when "pager" is in include: "latest" (default, preferred version with no extra metadata request), "first" (earliest non-pending version via includesuperseded=true), or "all" (chronological version timeline returned in pager_versions with no loss-bracket downloads). Requires "pager" in include.',
+        'Requires pager in include. latest (default): preferred estimates. first and all add a history lookup. first: earliest non-pending estimates. all: chronological pager_versions without loss or exposure downloads.',
       ),
   }),
 
   output: z.object({
     event: EarthquakeEventSchema.describe('Full earthquake event detail.'),
     detail: EarthquakeDetailSchema.optional().describe(
-      'Projected USGS analysis products. Absent when no projected field is available; absence does not mean impact was zero.',
+      'Available USGS analysis product fields. Omitted products or fields do not imply zero impact.',
     ),
     origins: z
       .array(EventOriginSchema)
       .optional()
-      .describe('Every origin product, preferred first. Present when requested and published.'),
+      .describe('All contributed origins, preferred first, if requested and published.'),
     magnitudes: z
       .array(EventMagnitudeSchema)
       .optional()
-      .describe('Magnitude solutions from the preferred phase-data product, in document order.'),
+      .describe('Magnitude solutions from preferred phase data, in source order.'),
     arrivals: z
       .array(EventArrivalSchema)
       .optional()
-      .describe('All phase arrivals of the preferred origin, sorted by distance ascending.'),
+      .describe('All phase arrivals for the preferred origin, nearest first.'),
     aftershock_forecast: AftershockForecastSchema.optional().describe(
-      'USGS Operational Aftershock Forecast; probabilities change with each update.',
+      'USGS Operational Aftershock Forecast for latest or first.',
     ),
+    aftershock_forecasts: AftershockForecastsSchema.optional(),
     pager: PagerEstimatesSchema.optional().describe(
-      'USGS PAGER loss estimates and population exposure; values change with each PAGER update. Absent when pager_version is "all".',
+      'PAGER losses and population exposure for latest or first; estimates change with revisions.',
     ),
     pager_versions: PagerVersionsSchema.optional().describe(
-      'Chronological PAGER version timeline (oldest first), returned when include contains "pager" and pager_version is "all". Absent otherwise.',
+      'PAGER history, oldest first, when pager is requested with pager_version all.',
     ),
     dyfi_places: DyfiPlacesSchema.optional().describe(
-      'Per-place DYFI intensities from cdi_zip.txt, sorted by CDI descending. Present when requested and published.',
+      'Unpaged DYFI intensities by place, highest CDI first, if requested and published.',
     ),
     unavailable_includes: z
       .array(UnavailableIncludeSchema)
       .optional()
-      .describe('Requested groups not returned, with the reason. Absent when all were returned.'),
+      .describe('Missing requested groups and reasons; omitted if all were returned.'),
   }),
 
   errors: [
+    {
+      reason: 'invalid_forecast_version',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'forecast_version was provided without "aftershock_forecast" in include.',
+      retryable: false,
+      recovery:
+        'Include "aftershock_forecast" in the include array when setting forecast_version, or omit forecast_version.',
+    },
     {
       reason: 'invalid_pager_version',
       code: JsonRpcErrorCode.ValidationError,
@@ -140,6 +161,15 @@ export const earthquakeGetEvent = tool('earthquake_get_event', {
   ],
 
   async handler(input, ctx) {
+    if (input.forecast_version !== undefined && !input.include?.includes('aftershock_forecast')) {
+      throw ctx.fail(
+        'invalid_forecast_version',
+        'forecast_version requires "aftershock_forecast" in include.',
+        {
+          ...ctx.recoveryFor('invalid_forecast_version'),
+        },
+      );
+    }
     if (input.pager_version !== undefined && !input.include?.includes('pager')) {
       throw ctx.fail('invalid_pager_version', 'pager_version requires "pager" in include.', {
         ...ctx.recoveryFor('invalid_pager_version'),
@@ -149,6 +179,12 @@ export const earthquakeGetEvent = tool('earthquake_get_event', {
     ctx.log.info('Fetching earthquake event detail', { event_id: input.event_id });
 
     const emsc = isEmscEventId(input.event_id);
+    const versions: [pagerVersion?: PagerVersion | undefined, forecastVersion?: ForecastVersion] =
+      input.forecast_version !== undefined
+        ? [input.pager_version, input.forecast_version]
+        : input.pager_version !== undefined
+          ? [input.pager_version]
+          : [];
     let result: Awaited<ReturnType<UsgsService['getEvent']>>;
     try {
       result = emsc
@@ -156,16 +192,10 @@ export const earthquakeGetEvent = tool('earthquake_get_event', {
             ...(await getEmscService().getEvent(input.event_id, ctx)),
             ...unpublishedIncludes(normalizeIncludeGroups(input.include)),
           }
-        : input.pager_version !== undefined
-          ? await getUsgsService().getEvent(
-              input.event_id,
-              ctx,
-              input.include ?? [],
-              input.pager_version,
-            )
-          : await getUsgsService().getEvent(input.event_id, ctx, input.include ?? []);
+        : await getUsgsService().getEvent(input.event_id, ctx, input.include ?? [], ...versions);
     } catch (err) {
       if (err instanceof McpError && err.data?.reason === 'event_deleted') {
+        if (err.data.recovery) throw err;
         throw ctx.fail('event_deleted', err.message, { ...ctx.recoveryFor('event_deleted') });
       }
       if (err instanceof McpError && err.code === JsonRpcErrorCode.NotFound) {

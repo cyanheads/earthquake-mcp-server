@@ -170,13 +170,37 @@ describe('earthquakeEventResource — include groups stay off the resource (issu
 
     expect(urls).toHaveLength(1);
     expect(Object.keys(result as object)).toEqual(['event', 'detail']);
+    expect(result.event).toMatchObject({
+      azimuthal_gap_deg: 45,
+      num_stations_used: 108,
+      minimum_distance_deg: 1.82,
+      standard_error_s: 0.84,
+      product_types: [
+        'dyfi',
+        'event-sequence',
+        'finite-fault',
+        'general-text',
+        'ground-failure',
+        'internal-moment-tensor',
+        'losspager',
+        'moment-tensor',
+        'oaf',
+        'origin',
+        'phase-data',
+        'shakemap',
+      ],
+    });
     expect(result.detail?.losspager).toEqual({
       alert_level: 'orange',
+      review_status: 'automatic',
       version_updated: '2026-11-03T16:39:48.986Z',
       report_url:
         'https://earthquake.usgs.gov/product/losspager/us6000u18k/us/1793723988986/onepager.pdf',
     });
     expect(result.detail?.ground_failure).toEqual({
+      version_updated: '2026-10-17T02:18:00.720Z',
+      shakemap_version: 11,
+      rupture_warning: true,
       landslide_alert: 'orange',
       landslide: {
         aggregate_hazard: 56,
@@ -195,6 +219,12 @@ describe('earthquakeEventResource — include groups stay off the resource (issu
         population_alert: 'orange',
         population_1std: [44984.44954486629, 53138.377109414636],
       },
+    });
+    expect(result.detail?.shakemap).toMatchObject({
+      version: 11,
+      version_updated: '2026-10-17T02:12:33.463Z',
+      process_time: '2026-10-17T02:10:47.000Z',
+      review_status: 'automatic',
     });
     expect(earthquakeEventResource.output!.parse(result)).toEqual(result);
   });

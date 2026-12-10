@@ -5,6 +5,7 @@
 
 import { resource, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError, validationError } from '@cyanheads/mcp-ts-core/errors';
+import { EarthquakeEventSchema } from '@/mcp-server/tools/schemas.js';
 import { feedSnapshots } from '@/services/feed-snapshots.js';
 import { getUsgsService } from '@/services/usgs/usgs-service.js';
 
@@ -55,6 +56,8 @@ export const earthquakeFeedResource = resource('earthquake://feed/{magnitude_tie
               .describe(
                 'Preferred magnitude value. Null when no magnitude was computed for the event.',
               ),
+            magnitude_type: EarthquakeEventSchema.shape.magnitude_type,
+            event_type: EarthquakeEventSchema.shape.event_type,
             time: z.string().describe('ISO 8601 UTC origin time.'),
             place: z.string().describe('Nearest named location.'),
             latitude: z.number().describe('Epicenter latitude in decimal degrees.'),
@@ -168,6 +171,8 @@ export const earthquakeFeedResource = resource('earthquake://feed/{magnitude_tie
       id: e.id,
       title: e.title,
       magnitude: e.magnitude,
+      magnitude_type: e.magnitude_type,
+      ...(e.event_type !== undefined ? { event_type: e.event_type } : {}),
       time: e.time,
       place: e.place,
       latitude: e.latitude,

@@ -404,7 +404,16 @@ describe('formatEvent — null impact fields reach content[] (issue #17)', () =>
     };
 
     // Absent from this event, so absent from both surfaces — that is parity too
-    const absent = ['event_url', 'detail_url', 'associated_ids'];
+    const absent = [
+      'event_url',
+      'detail_url',
+      'associated_ids',
+      'azimuthal_gap_deg',
+      'num_stations_used',
+      'minimum_distance_deg',
+      'standard_error_s',
+      'product_types',
+    ];
     expect(Object.keys(EarthquakeEventSchema.shape).sort()).toEqual(
       [...Object.keys(expectedFragments), ...absent].sort(),
     );
@@ -794,7 +803,7 @@ describe('EarthquakeDetailSchema & formatEventDetail — ground_failure estimate
       },
     }).join('\n');
     expect(text).toContain(
-      'Landslide alert: not published (aggregate hazard: 0.091; population: 34)',
+      'Landslide alert: not published (aggregate hazard: 0.091 km²; population: 34)',
     );
     expect(text).toContain('Liquefaction alert: not published');
   });

@@ -156,7 +156,7 @@ describe('UsgsService.getEvent — lookup regressions', () => {
       });
       expect(JSON.stringify(err)).not.toContain('body');
       expect(JSON.stringify(err)).not.toContain('private');
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     },
   );
 
@@ -166,6 +166,66 @@ describe('UsgsService.getEvent — lookup regressions', () => {
       .searchEvents({ limit: 1 }, createMockContext())
       .catch((e: unknown) => e);
     expect(err).toMatchObject({ code: JsonRpcErrorCode.Conflict, data: { status: 409 } });
+  });
+
+  it.each([
+    ['reviewed', 'us1'],
+    ['deleted', 'other'],
+  ])('ignores enrichment for a %s record with ID %s', async (status, id) => {
+    const record = makeFeature(id, 2);
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response(null, { status: 409 }))
+        .mockResolvedValueOnce(
+          Response.json({ ...record, properties: { ...record.properties, status } }),
+        ),
+    );
+    await expect(makeService().getEvent('us1', createMockContext())).rejects.toMatchObject({
+      message: 'This earthquake event was deleted by USGS.',
+      data: { reason: 'event_deleted', retryable: false },
+    });
+  });
+
+  it('retains event_deleted when the remaining deadline expires during enrichment', async () => {
+    vi.useFakeTimers();
+    const at = Date.now();
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () => {
+        vi.setSystemTime(at + CALL_DEADLINE_MS - 20);
+        return new Response(null, { status: 409 });
+      })
+      .mockImplementationOnce(hang);
+    vi.stubGlobal('fetch', fetchMock);
+    const checked = expect(
+      makeService().getEvent('us1', createMockContext()),
+    ).rejects.toMatchObject({
+      data: { reason: 'event_deleted', retryable: false },
+    });
+    await vi.advanceTimersByTimeAsync(20);
+    await checked;
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('propagates caller cancellation during the deleted-record lookup', async () => {
+    const controller = new AbortController();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 409 }))
+      .mockImplementationOnce((url: string, init?: RequestInit) => {
+        const pending = hang(url, init);
+        controller.abort();
+        return pending;
+      });
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(
+      makeService().getEvent('us1', createMockContext({ signal: controller.signal })),
+    ).rejects.toMatchObject({
+      code: JsonRpcErrorCode.RequestCancelled,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it.each([
@@ -664,6 +724,7 @@ describe('UsgsService.getEvent — product projection (issue #25)', () => {
       'moment-tensor': [
         {
           source: 'ci',
+          updateTime: 1791570479000,
           properties: {
             'scalar-moment': '2.711E+19',
             'derived-depth': '8',
@@ -675,6 +736,7 @@ describe('UsgsService.getEvent — product projection (issue #25)', () => {
           ...complete,
           source: 'us',
           code: 'us_70004bn0_mww',
+          updateTime: 1791570479040,
           properties: { ...complete?.properties, 'derived-magnitude': '7.1' },
         },
       ],
@@ -689,9 +751,15 @@ describe('UsgsService.getEvent — product projection (issue #25)', () => {
       derived_depth_km: 8,
       percent_double_couple: 0.97,
       source: 'ci',
+      version_updated: '2026-10-09T18:27:59.000Z',
       nodal_plane_1: { strike: 49.23, dip: 41.32, rake: 102.5 },
       nodal_plane_2: { strike: 212.78, dip: 49.86, rake: 79.22 },
-      nodal_planes_from: { product: 'moment-tensor', source: 'us', code: 'us_70004bn0_mww' },
+      nodal_planes_from: {
+        product: 'moment-tensor',
+        source: 'us',
+        code: 'us_70004bn0_mww',
+        version_updated: '2026-10-09T18:27:59.040Z',
+      },
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
@@ -702,7 +770,7 @@ describe('UsgsService.getEvent — product projection (issue #25)', () => {
     feature.properties.products = {
       'focal-mechanism': [
         { properties: { 'nodal-plane-1-strike': '0', 'nodal-plane-1-rake': 'Infinity' } },
-        { properties: { ...complete?.properties } },
+        { updateTime: 1791570479040, properties: { ...complete?.properties } },
       ],
     };
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(feature)));
@@ -711,7 +779,10 @@ describe('UsgsService.getEvent — product projection (issue #25)', () => {
     expect(detail?.moment_tensor).toEqual({
       nodal_plane_1: { strike: 49.23, dip: 41.32, rake: 102.5 },
       nodal_plane_2: { strike: 212.78, dip: 49.86, rake: 79.22 },
-      nodal_planes_from: { product: 'focal-mechanism' },
+      nodal_planes_from: {
+        product: 'focal-mechanism',
+        version_updated: '2026-10-09T18:27:59.040Z',
+      },
     });
   });
 

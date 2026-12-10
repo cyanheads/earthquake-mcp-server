@@ -100,6 +100,7 @@ export const earthquakeEventResource = resource('earthquake://event/{event_id}',
         : await getUsgsService().getEvent(params.event_id, ctx);
     } catch (err) {
       if (err instanceof McpError && err.data?.reason === 'event_deleted') {
+        if (err.data.recovery) throw err;
         throw ctx.fail('event_deleted', err.message, { ...ctx.recoveryFor('event_deleted') });
       }
       if (err instanceof McpError && err.code === JsonRpcErrorCode.NotFound) {

@@ -10,13 +10,17 @@ import type { AftershockForecast } from './types.js';
 
 /**
  * The fields read from `forecast.json`; everything else (fractiles, bar charts,
- * model parameters, observations, narrative text) is ignored. Times are epoch ms.
+ * model parameters and narrative text) is ignored. Times are epoch ms.
  */
 const RawForecastSchema = z.object({
   advisoryTimeFrame: z.string(),
   creationTime: z.number(),
   expireTime: z.number(),
   nextForecastTime: z.number().nullish(),
+  model: z.object({ name: z.string().nullish() }).nullish(),
+  observations: z
+    .array(z.object({ magnitude: z.number(), count: z.number().int().nonnegative() }))
+    .nullish(),
   forecast: z.array(
     z.object({
       label: z.string(),
@@ -49,7 +53,9 @@ export function projectAftershockForecast(json: string): AftershockForecast {
     advisory_window: raw.advisoryTimeFrame,
     created: iso(raw.creationTime),
     expires: iso(raw.expireTime),
+    ...maybe('model', raw.model?.name ?? undefined),
     ...maybe('next_update', raw.nextForecastTime == null ? undefined : iso(raw.nextForecastTime)),
+    ...maybe('observed', raw.observations ?? undefined),
     windows: raw.forecast.map((window) => ({
       label: window.label,
       start: iso(window.timeStart),

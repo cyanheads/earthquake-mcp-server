@@ -5,7 +5,7 @@
  */
 
 import { z } from '@cyanheads/mcp-ts-core';
-import { maybe, num } from './product-fields.js';
+import { maybe, num, productUpdateTimeIso } from './product-fields.js';
 import type {
   PagerEstimates,
   PagerVersionSummary,
@@ -86,13 +86,6 @@ function projectAlert(alert: z.infer<typeof RawAlertSchema>): PagerEstimates['fa
       probability: bin.probability,
     })),
   };
-}
-
-/** Convert a finite epoch-ms `updateTime` to ISO 8601 UTC; absent or invalid yields undefined. */
-export function productUpdateTimeIso(updateTime: number | undefined): string | undefined {
-  if (typeof updateTime !== 'number' || !Number.isFinite(updateTime)) return;
-  const date = new Date(updateTime);
-  return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
 }
 
 /** Nonblank trimmed `properties.alertlevel` on a `losspager` product. */

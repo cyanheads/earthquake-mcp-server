@@ -21,6 +21,7 @@ import {
   emscFixture,
   fixture,
   hang,
+  oafRevision,
   pagerFiles,
   stubUsgsEvent,
 } from '../helpers/usgs-fetch-stub.js';
@@ -65,6 +66,194 @@ function seismicPortal(url: URL): Response {
 
 const recovery = (reason: string) =>
   earthquakeGetEvent.errors?.find((entry) => entry.reason === reason)?.recovery;
+
+describe('aftershock forecast version selection', () => {
+  const eventId = 'us6000u18k';
+
+  it('requires aftershock_forecast when forecast_version is set', async () => {
+    const { urls } = stubUsgsEvent('us6000u18k');
+    const result = await runToolContract(earthquakeGetEvent, {
+      event_id: 'us6000u18k',
+      forecast_version: 'all',
+    });
+    expect(result).toMatchObject({
+      isError: true,
+      structuredContent: {
+        error: {
+          data: {
+            reason: 'invalid_forecast_version',
+            retryable: false,
+            recovery: { hint: recovery('invalid_forecast_version') },
+          },
+        },
+      },
+    });
+    expect(JSON.stringify(result.content)).toContain('aftershock_forecast');
+    expect(urls).toEqual([]);
+  });
+
+  it('returns chronological rows, preserves successes and failures, and shares the PAGER history request', async () => {
+    const history = JSON.parse(fixture(`${eventId}.detail.json`));
+    history.properties.products.oaf = [
+      oafRevision(6000),
+      oafRevision(2000),
+      { updateTime: 3000 },
+      oafRevision(1000, { updateTime: 1000, status: 'DELETE' }),
+      oafRevision(4000),
+      { contents: {} },
+      oafRevision(5000),
+    ];
+    const forecast = JSON.parse(fixture(`${eventId}.forecast.json`));
+    forecast.observations = [
+      { magnitude: 3, count: 15 },
+      { magnitude: 5, count: 0 },
+    ];
+    forecast.model = { name: 'Forecast *model*' };
+    const { urls } = stubUsgsEvent(
+      eventId,
+      {
+        oaf: (url) => {
+          if (url.pathname.includes('/4000/')) return new Response('malformed');
+          if (url.pathname.includes('/5000/')) return new Response('missing', { status: 404 });
+          return Response.json({ ...forecast, creationTime: 1000 });
+        },
+      },
+      undefined,
+      () => Response.json(history),
+    );
+    const result = await runToolContract(earthquakeGetEvent, {
+      event_id: eventId,
+      include: ['aftershock_forecast', 'pager'],
+      forecast_version: 'all',
+      pager_version: 'all',
+    });
+    const structured = result.structuredContent;
+    const success = {
+      created: '1970-01-01T00:00:01.000Z',
+      observed: [
+        { magnitude: 3, count: 15 },
+        { magnitude: 5, count: 0 },
+      ],
+      model: 'Forecast *model*',
+      windows: expect.arrayContaining([
+        {
+          label: '1 Week',
+          start: expect.any(String),
+          end: expect.any(String),
+          above_mainshock: expect.any(Object),
+          bins: expect.arrayContaining([
+            expect.objectContaining({ magnitude: 5, probability: 0.3919 }),
+          ]),
+        },
+      ]),
+    };
+    expect(structured).toMatchObject({
+      aftershock_forecasts: [
+        { version_updated: '1970-01-01T00:00:02.000Z', ...success },
+        { version_updated: '1970-01-01T00:00:03.000Z', reason: 'fetch_failed' },
+        { version_updated: '1970-01-01T00:00:04.000Z', reason: 'fetch_failed' },
+        { version_updated: '1970-01-01T00:00:05.000Z', reason: 'fetch_failed' },
+        { version_updated: '1970-01-01T00:00:06.000Z', ...success },
+        { reason: 'fetch_failed' },
+      ],
+      pager_versions: [{ version_updated: '2026-11-03T16:39:48.986Z' }],
+    });
+    expect(structured).not.toHaveProperty('aftershock_forecast');
+    expect(structured).not.toHaveProperty('unavailable_includes');
+    const rows = (structured as { aftershock_forecasts: object[] }).aftershock_forecasts;
+    for (const index of [1, 2, 3, 5]) expect(rows[index]).not.toHaveProperty('created');
+    const text = (result.content as { text: string }[])[0]?.text ?? '';
+    expect(text.match(/Reason: fetch_failed/g)).toHaveLength(4);
+    expect(text).toContain('**Version updated:** unknown');
+    expect(text).toContain('1970-01-01T00:00:03.000Z');
+    expect(text).toContain('| 5 | 0 |');
+    expect(text).toContain('| 5 | 0.3919 | 0 | 0 | 3 |');
+    expect(text).toContain('Model: Forecast \\*model\\*');
+    expect(urls.filter((url) => url.includes('includesuperseded=true'))).toHaveLength(1);
+    expect(
+      urls
+        .filter((url) => url.includes('/product/oaf/'))
+        .map((url) => new URL(url).pathname.split('/')[5])
+        .sort(),
+    ).toEqual(['2000', '4000', '5000', '6000']);
+  });
+
+  it.each(['first', 'latest'] as const)('returns one forecast for %s', async (forecast_version) => {
+    const history = JSON.parse(fixture(`${eventId}.detail.json`));
+    history.properties.products.oaf = [
+      oafRevision(6000),
+      oafRevision(2000),
+      oafRevision(1000, { updateTime: 1000, status: 'DELETE' }),
+    ];
+    const { urls } = stubUsgsEvent(eventId, { oaf: `${eventId}.forecast.json` }, undefined, () =>
+      Response.json(history),
+    );
+    const result = await runToolContract(earthquakeGetEvent, {
+      event_id: eventId,
+      include: ['aftershock_forecast'],
+      forecast_version,
+    });
+    expect(result.structuredContent).toMatchObject({
+      aftershock_forecast: { created: '2026-10-26T15:54:39.480Z' },
+    });
+    expect(result.structuredContent).not.toHaveProperty('aftershock_forecasts');
+    expect(JSON.stringify(result.content)).toContain('### Aftershock forecast (USGS OAF)');
+    expect(urls.filter((url) => url.includes('includesuperseded=true'))).toHaveLength(
+      forecast_version === 'first' ? 1 : 0,
+    );
+    expect(urls.filter((url) => url.includes('/product/oaf/'))).toEqual([
+      `https://earthquake.usgs.gov/product/oaf/${eventId}/us/${forecast_version === 'first' ? 2000 : 1793030666272}/forecast.json`,
+    ]);
+  });
+
+  it.each([
+    [
+      'deleted history',
+      [oafRevision(1000, { updateTime: 1000, status: 'DELETE' })],
+      'all',
+      'not_published',
+    ],
+    ['missing first file', [{ updateTime: 1000 }, oafRevision(2000)], 'first', 'not_published'],
+    ['unknown earliest', [oafRevision(2000), oafRevision(1000, {})], 'first', 'fetch_failed'],
+    ['failed history request', null, 'all', 'fetch_failed'],
+  ] as const)(
+    'reports %s without inventing a forecast or requesting files',
+    async (_name, revisions, forecast_version, reason) => {
+      const history = JSON.parse(fixture(`${eventId}.detail.json`));
+      history.properties.products.oaf = revisions;
+      const { urls } = stubUsgsEvent(eventId, {}, undefined, () =>
+        revisions === null ? new Response(null, { status: 404 }) : Response.json(history),
+      );
+      const result = await runToolContract(earthquakeGetEvent, {
+        event_id: eventId,
+        include: ['aftershock_forecast'],
+        forecast_version,
+      });
+      expect(result.structuredContent).toMatchObject({
+        unavailable_includes: [{ group: 'aftershock_forecast', reason }],
+      });
+      expect(result.structuredContent).not.toHaveProperty('aftershock_forecast');
+      expect(result.structuredContent).not.toHaveProperty('aftershock_forecasts');
+      expect(JSON.stringify(result.content)).toContain(`aftershock_forecast: ${reason}`);
+      expect(urls).toHaveLength(2);
+    },
+  );
+
+  it('uses only ordinary detail for events with no published forecast', async () => {
+    const { urls } = stubUsgsEvent('us6000m0yg');
+    const result = await runToolContract(earthquakeGetEvent, {
+      event_id: 'us6000m0yg',
+      include: ['aftershock_forecast'],
+      forecast_version: 'all',
+    });
+    expect(result.structuredContent).toMatchObject({
+      unavailable_includes: [{ group: 'aftershock_forecast', reason: 'not_published' }],
+    });
+    expect(result.structuredContent).not.toHaveProperty('aftershock_forecasts');
+    expect(JSON.stringify(result.content)).toContain('aftershock_forecast: not_published');
+    expect(urls).toHaveLength(1);
+  });
+});
 
 describe('literal event text on the wire', () => {
   const eventId = 'us6000u18k';
@@ -217,11 +406,13 @@ describe('earthquake_get_event — default response (characterization)', () => {
             "horizontal_error_km": 5.23,
             "num_stations_used": 65,
             "review_status": "reviewed",
+            "version_updated": "2024-03-09T21:38:23.040Z",
           },
         },
         "event": {
           "alert": null,
           "auth": "us",
+          "azimuthal_gap_deg": 90,
           "cdi": null,
           "depth_km": 10,
           "event_type": "earthquake",
@@ -232,9 +423,16 @@ describe('earthquake_get_event — default response (characterization)', () => {
           "longitude": 137.5664,
           "magnitude": 5.1,
           "magnitude_type": "mb",
+          "minimum_distance_deg": 0.592,
           "mmi": null,
+          "num_stations_used": 65,
           "place": "73 km WSW of Sado, Japan",
+          "product_types": [
+            "origin",
+            "phase-data",
+          ],
           "significance": 400,
+          "standard_error_s": 1.19,
           "status": "reviewed",
           "time": "2024-01-01T09:45:26.217Z",
           "title": "M 5.1 - 73 km WSW of Sado, Japan",
@@ -252,6 +450,8 @@ describe('earthquake_get_event — default response (characterization)', () => {
       **Event type:** earthquake
       **Time:** 2024-01-01T09:45:26.217Z | **Updated:** 2024-03-09T21:38:23.040Z
       **Location:** 37.8107°, 137.5664°
+      **Location quality:** Azimuthal gap: 90° | Stations used: 65 | Nearest station: 0.592° | RMS residual: 1.19 s
+      **USGS products:** origin, phase-data
       **Provenance:** Status: reviewed | Agency: us
       **PAGER Alert:** Not computed
       **Tsunami flag:** 0
@@ -259,7 +459,7 @@ describe('earthquake_get_event — default response (characterization)', () => {
       **USGS page:** [https://earthquake.usgs.gov/earthquakes/eventpage/us6000m0yg](<https://earthquake.usgs.gov/earthquakes/eventpage/us6000m0yg>)
 
       ### Analysis products
-      **Origin quality:** Azimuthal gap: 90° | Stations used: 65 | Horizontal error: 5.23 km | Depth error: 1.835 km | Depth type: operator assigned | Review status: reviewed",
+      **Origin quality:** Azimuthal gap: 90° | Stations used: 65 | Horizontal error: 5.23 km | Depth error: 1.835 km | Depth type: operator assigned | Review status: reviewed | Updated: 2024-03-09T21:38:23.040Z",
           "type": "text",
         },
       ]
@@ -280,11 +480,13 @@ describe('earthquake_get_event — default response (characterization)', () => {
             "map_url": "https://earthquake.usgs.gov/product/dyfi/us6000u18k/us/1793155236371/us6000u18k_ciim.jpg",
             "max_cdi": 7.9,
             "responses": 2005,
+            "version_updated": "2026-10-28T02:40:36.371Z",
           },
           "finite_fault": {
             "model_url": "https://earthquake.usgs.gov/product/finite-fault/us6000u18k_1/us/1792710177789/FFM.geojson",
             "rupture_length_km": 55,
             "rupture_width_km": 33.6,
+            "version_updated": "2026-10-22T23:02:57.789Z",
           },
           "ground_failure": {
             "landslide": {
@@ -317,10 +519,14 @@ describe('earthquake_get_event — default response (characterization)', () => {
               "population_alert": "orange",
             },
             "liquefaction_alert": "orange",
+            "rupture_warning": true,
+            "shakemap_version": 11,
+            "version_updated": "2026-10-17T02:18:00.720Z",
           },
           "losspager": {
             "alert_level": "orange",
             "report_url": "https://earthquake.usgs.gov/product/losspager/us6000u18k/us/1793723988986/onepager.pdf",
+            "review_status": "automatic",
             "version_updated": "2026-11-03T16:39:48.986Z",
           },
           "moment_tensor": {
@@ -341,10 +547,12 @@ describe('earthquake_get_event — default response (characterization)', () => {
               "code": "us_6000u18k_mww",
               "product": "moment-tensor",
               "source": "us",
+              "version_updated": "2026-10-09T18:27:59.040Z",
             },
             "percent_double_couple": 0.7789,
             "scalar_moment_nm": 377000000000000000000,
             "source": "us",
+            "version_updated": "2026-10-09T18:27:59.040Z",
           },
           "origin": {
             "azimuthal_gap_deg": 45,
@@ -353,6 +561,7 @@ describe('earthquake_get_event — default response (characterization)', () => {
             "horizontal_error_km": 6.48,
             "num_stations_used": 108,
             "review_status": "reviewed",
+            "version_updated": "2026-10-09T18:27:59.040Z",
           },
           "shakemap": {
             "code_version": "4.5.0",
@@ -360,6 +569,10 @@ describe('earthquake_get_event — default response (characterization)', () => {
             "max_mmi": 7.936,
             "max_pga": 1.043,
             "max_pgv": 72.998,
+            "process_time": "2026-10-17T02:10:47.000Z",
+            "review_status": "automatic",
+            "version": 11,
+            "version_updated": "2026-10-17T02:12:33.463Z",
           },
         },
         "event": {
@@ -369,6 +582,7 @@ describe('earthquake_get_event — default response (characterization)', () => {
             "usauto6000u18k",
           ],
           "auth": "us",
+          "azimuthal_gap_deg": 45,
           "cdi": 7.9,
           "depth_km": 12.647,
           "event_type": "earthquake",
@@ -379,9 +593,26 @@ describe('earthquake_get_event — default response (characterization)', () => {
           "longitude": -80.769,
           "magnitude": 7.7,
           "magnitude_type": "mww",
+          "minimum_distance_deg": 1.82,
           "mmi": 7.936,
+          "num_stations_used": 108,
           "place": "12 km WSW of Pitaloza Arriba, Panama",
+          "product_types": [
+            "dyfi",
+            "event-sequence",
+            "finite-fault",
+            "general-text",
+            "ground-failure",
+            "internal-moment-tensor",
+            "losspager",
+            "moment-tensor",
+            "oaf",
+            "origin",
+            "phase-data",
+            "shakemap",
+          ],
           "significance": 1790,
+          "standard_error_s": 0.84,
           "status": "reviewed",
           "time": "2026-10-09T17:56:06.036Z",
           "title": "M 7.7 - 12 km WSW of Pitaloza Arriba, Panama",
@@ -400,6 +631,8 @@ describe('earthquake_get_event — default response (characterization)', () => {
       **Event type:** earthquake
       **Time:** 2026-10-09T17:56:06.036Z | **Updated:** 2026-10-28T02:40:36.371Z
       **Location:** 7.5868°, -80.769°
+      **Location quality:** Azimuthal gap: 45° | Stations used: 108 | Nearest station: 1.82° | RMS residual: 0.84 s
+      **USGS products:** dyfi, event-sequence, finite-fault, general-text, ground-failure, internal-moment-tensor, losspager, moment-tensor, oaf, origin, phase-data, shakemap
       **Provenance:** Status: reviewed | Agency: us
       **PAGER Alert:** ORANGE
       **Tsunami flag:** 0
@@ -407,13 +640,13 @@ describe('earthquake_get_event — default response (characterization)', () => {
       **USGS page:** [https://earthquake.usgs.gov/earthquakes/eventpage/us6000u18k](<https://earthquake.usgs.gov/earthquakes/eventpage/us6000u18k>)
 
       ### Analysis products
-      **PAGER:** Alert level: orange | Updated: 2026-11-03T16:39:48.986Z | Report: [https://earthquake.usgs.gov/product/losspager/us6000u18k/us/1793723988986/onepager.pdf](<https://earthquake.usgs.gov/product/losspager/us6000u18k/us/1793723988986/onepager.pdf>)
-      **ShakeMap:** Max MMI: 7.936 | Max PGA: 1.043 g | Max PGV: 72.998 cm/s | Code version: 4.5.0 | Intensity map: [https://earthquake.usgs.gov/product/shakemap/us6000u18k/us/1792203153463/download/intensity.jpg](<https://earthquake.usgs.gov/product/shakemap/us6000u18k/us/1792203153463/download/intensity.jpg>)
-      **DYFI:** Responses: 2005 | Max CDI: 7.9 | Map: [https://earthquake.usgs.gov/product/dyfi/us6000u18k/us/1793155236371/us6000u18k_ciim.jpg](<https://earthquake.usgs.gov/product/dyfi/us6000u18k/us/1793155236371/us6000u18k_ciim.jpg>)
-      **Moment tensor:** Scalar moment: 377000000000000000000 N·m | Derived depth: 13.5 km | Magnitude: 7.7 | Magnitude type: Mww | Double-couple fraction: 0.7789 | Tensor source: us | Nodal plane 1: strike 25.21°, dip 74.77°, rake -155.3° | Nodal plane 2: strike 288.32°, dip 66.22°, rake -16.68° | Nodal planes from: moment-tensor / source: us / code: us_6000u18k_mww
-      **Ground failure:** Landslide alert: orange (aggregate hazard: 56, hazard alert: orange, hazard 1-std: 52.88022258612495 to 59.83431358786954; population: 200, population alert: yellow, population 1-std: 181.65789274669797 to 225.895023246377) | Liquefaction alert: orange (aggregate hazard: 880, hazard alert: orange, hazard 1-std: 837.404877472123 to 927.9112500600816; population: 49000, population alert: orange, population 1-std: 44984.44954486629 to 53138.377109414636)
-      **Origin quality:** Azimuthal gap: 45° | Stations used: 108 | Horizontal error: 6.48 km | Depth error: 3.947 km | Depth type: from location | Review status: reviewed
-      **Finite fault:** Rupture length: 55 km | Rupture width: 33.6 km | Model: [https://earthquake.usgs.gov/product/finite-fault/us6000u18k_1/us/1792710177789/FFM.geojson](<https://earthquake.usgs.gov/product/finite-fault/us6000u18k_1/us/1792710177789/FFM.geojson>)",
+      **PAGER:** Alert level: orange | Updated: 2026-11-03T16:39:48.986Z | Review status: automatic | Report: [https://earthquake.usgs.gov/product/losspager/us6000u18k/us/1793723988986/onepager.pdf](<https://earthquake.usgs.gov/product/losspager/us6000u18k/us/1793723988986/onepager.pdf>)
+      **ShakeMap:** Max MMI: 7.936 | Max PGA: 1.043 g | Max PGV: 72.998 cm/s | Revision: 11 | Updated: 2026-10-17T02:12:33.463Z | Processed: 2026-10-17T02:10:47.000Z | Review status: automatic | Code version: 4.5.0 | Intensity map: [https://earthquake.usgs.gov/product/shakemap/us6000u18k/us/1792203153463/download/intensity.jpg](<https://earthquake.usgs.gov/product/shakemap/us6000u18k/us/1792203153463/download/intensity.jpg>)
+      **DYFI:** Responses: 2005 | Max CDI: 7.9 | Updated: 2026-10-28T02:40:36.371Z | Map: [https://earthquake.usgs.gov/product/dyfi/us6000u18k/us/1793155236371/us6000u18k_ciim.jpg](<https://earthquake.usgs.gov/product/dyfi/us6000u18k/us/1793155236371/us6000u18k_ciim.jpg>)
+      **Moment tensor:** Scalar moment: 377000000000000000000 N·m | Derived depth: 13.5 km | Magnitude: 7.7 | Magnitude type: Mww | Double-couple fraction: 0.7789 | Tensor source: us | Updated: 2026-10-09T18:27:59.040Z | Nodal plane 1: strike 25.21°, dip 74.77°, rake -155.3° | Nodal plane 2: strike 288.32°, dip 66.22°, rake -16.68° | Nodal planes from: moment-tensor / source: us / code: us_6000u18k_mww / updated: 2026-10-09T18:27:59.040Z
+      **Ground failure:** Landslide alert: orange (aggregate hazard: 56 km², hazard alert: orange, hazard 1-std: 52.88022258612495 to 59.83431358786954 km²; population: 200, population alert: yellow, population 1-std: 181.65789274669797 to 225.895023246377) | Liquefaction alert: orange (aggregate hazard: 880 km², hazard alert: orange, hazard 1-std: 837.404877472123 to 927.9112500600816 km²; population: 49000, population alert: orange, population 1-std: 44984.44954486629 to 53138.377109414636) | Updated: 2026-10-17T02:18:00.720Z | ShakeMap revision: 11 | Rupture warning: true
+      **Origin quality:** Azimuthal gap: 45° | Stations used: 108 | Horizontal error: 6.48 km | Depth error: 3.947 km | Depth type: from location | Review status: reviewed | Updated: 2026-10-09T18:27:59.040Z
+      **Finite fault:** Rupture length: 55 km | Rupture width: 33.6 km | Updated: 2026-10-22T23:02:57.789Z | Model: [https://earthquake.usgs.gov/product/finite-fault/us6000u18k_1/us/1792710177789/FFM.geojson](<https://earthquake.usgs.gov/product/finite-fault/us6000u18k_1/us/1792710177789/FFM.geojson>)",
           "type": "text",
         },
       ]
@@ -468,7 +701,9 @@ describe('earthquake_get_event — include on the wire', () => {
     for (const origin of structured.origins) expect(text).toContain(`**${origin.event_id}**`);
     for (const magnitude of structured.magnitudes) expect(text).toContain(`**${magnitude.type} `);
     expect(text.match(/^\| CI \| (TOW2|SRT) \| {2}\| H(HZ|NN) \|/gm)).toHaveLength(3);
-    expect(text.match(/^\| \d \| [\d.e-]+ \|/gm)).toHaveLength(24);
+    expect(text.match(/^\| \d \| [\d.e-]+ \|[^\n|]+\|[^\n|]+\|[^\n|]+\|/gm)).toHaveLength(24);
+    expect(text).toContain('| 3 | 109 |');
+    expect(text).toContain('| 5 | 21 |');
   });
 
   it('lists unavailable groups on both surfaces', async () => {
@@ -909,10 +1144,129 @@ describe('earthquake_get_event — USGS event page URLs on the wire (issue #83)'
     expect(gf.liquefaction).not.toHaveProperty('population_1std');
 
     const text = (result.content as { text: string }[])[0]!.text;
+    expect(text).not.toContain('hazard 1-std');
     expect(text).toContain(
-      '**Ground failure:** Landslide alert: green (aggregate hazard: 0, hazard alert: green; population: 0, population alert: green) | Liquefaction alert: green (aggregate hazard: 0, hazard alert: green; population: 0, population alert: green)',
+      '**Ground failure:** Landslide alert: green (aggregate hazard: 0 km², hazard alert: green; population: 0, population alert: green) | Liquefaction alert: green (aggregate hazard: 0 km², hazard alert: green; population: 0, population alert: green)',
     );
   });
+
+  it('renders the modeled hazard area and range in km² for both hazards (issue #88)', async () => {
+    stubUsgsEvent('us6000u18k');
+    const result = await runToolContract(earthquakeGetEvent, { event_id: 'us6000u18k' });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      detail: {
+        ground_failure: {
+          landslide: { aggregate_hazard: 56, hazard_1std: [52.88022258612495, 59.83431358786954] },
+          liquefaction: {
+            aggregate_hazard: 880,
+            hazard_1std: [837.404877472123, 927.9112500600816],
+          },
+        },
+      },
+    });
+    const text = (result.content as { text: string }[])[0]!.text;
+    expect(text).toContain(
+      'aggregate hazard: 56 km², hazard alert: orange, hazard 1-std: 52.88022258612495 to 59.83431358786954 km²',
+    );
+    expect(text).toContain(
+      'aggregate hazard: 880 km², hazard alert: orange, hazard 1-std: 837.404877472123 to 927.9112500600816 km²',
+    );
+  });
+
+  it('keeps each published event or detail qualifier independently (issues #90 and #91)', async () => {
+    const event = JSON.parse(fixture('us6000u18k.detail.json'));
+    Object.assign(event.properties, {
+      gap: null,
+      nst: 0,
+      dmin: 0,
+      rms: 'invalid',
+      types: ',general-header,,origin,',
+    });
+    event.properties.products.shakemap = [
+      {
+        updateTime: 'malformed',
+        properties: {
+          version: '1.5',
+          'review-status': 1,
+          reviewstatus: 'Reviewed',
+          'process-timestamp': '2026-02-30T17:20:56Z',
+        },
+      },
+      { updateTime: 1791570479040, properties: { version: '7' } },
+    ];
+    event.properties.products['ground-failure'] = [
+      {
+        updateTime: 1791570479040,
+        properties: { 'rupture-warning': 'False', 'shakemap-version': 'unpublished' },
+      },
+    ];
+    const { urls } = stubUsgsEvent('us6000u18k', {}, () => Response.json(event));
+    const result = await runToolContract(earthquakeGetEvent, { event_id: 'us6000u18k' });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      event: {
+        num_stations_used: 0,
+        minimum_distance_deg: 0,
+        product_types: ['general-header', 'origin'],
+      },
+      detail: {
+        ground_failure: { version_updated: '2026-10-09T18:27:59.040Z', rupture_warning: false },
+      },
+    });
+    expect(result.structuredContent).not.toHaveProperty('event.azimuthal_gap_deg');
+    expect(result.structuredContent).not.toHaveProperty('event.standard_error_s');
+    expect(result.structuredContent).toHaveProperty('detail.shakemap', {
+      review_status: 'Reviewed',
+    });
+    expect(result.structuredContent).not.toHaveProperty('detail.ground_failure.shakemap_version');
+    const text = (result.content as { text: string }[])[0]!.text;
+    expect(text).toContain('**Location quality:** Stations used: 0 | Nearest station: 0°');
+    expect(text).toContain('**USGS products:** general-header, origin');
+    expect(text).toContain('Rupture warning: false');
+    expect(text).toContain('Review status: Reviewed');
+    expect(text).not.toContain(' | Revision: 7');
+    expect(text).not.toContain(' | Processed:');
+    expect(urls).toHaveLength(1);
+  });
+
+  it.each([true, false])(
+    'attributes fallback planes to their actual product (preferred tensor exists: %s)',
+    async (hasTensor) => {
+      const event = JSON.parse(fixture('us6000u18k.detail.json'));
+      const products = event.properties.products;
+      const fullPlaneProduct = products['moment-tensor'][0];
+      products['moment-tensor'] = hasTensor ? [{ updateTime: 1791570479040 }] : [];
+      products['focal-mechanism'] = [
+        { properties: { 'nodal-plane-1-strike': '0' } },
+        { ...fullPlaneProduct, updateTime: 1791570480000 },
+      ];
+      const { urls } = stubUsgsEvent('us6000u18k', {}, () => Response.json(event));
+      const result = await runToolContract(earthquakeGetEvent, { event_id: 'us6000u18k' });
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent).toHaveProperty('detail.moment_tensor.nodal_planes_from', {
+        product: 'focal-mechanism',
+        source: 'us',
+        code: 'us_6000u18k_mww',
+        version_updated: '2026-10-09T18:28:00.000Z',
+      });
+      const text = (result.content as { text: string }[])[0]!.text;
+      expect(text).toContain(
+        'Nodal planes from: focal-mechanism / source: us / code: us_6000u18k_mww / updated: 2026-10-09T18:28:00.000Z',
+      );
+      if (hasTensor) {
+        expect(result.structuredContent).toHaveProperty(
+          'detail.moment_tensor.version_updated',
+          '2026-10-09T18:27:59.040Z',
+        );
+        expect(text).toMatch(/\*\*Moment tensor:\*\*[^\n]+Updated: 2026-10-09T18:27:59\.040Z/);
+      } else {
+        expect(result.structuredContent).not.toHaveProperty('detail.moment_tensor.version_updated');
+        expect(text).toContain('**Focal mechanism:**');
+      }
+      expect(urls).toHaveLength(1);
+    },
+  );
 });
 
 describe('earthquake_get_event — dyfi_places and pager_version on the wire (issues #84, #86)', () => {

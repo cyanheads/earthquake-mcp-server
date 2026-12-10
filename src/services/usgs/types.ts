@@ -22,6 +22,7 @@ export interface EarthquakeEvent {
   associated_ids?: string[];
   /** Agency or network the source names as authoritative — EMSC `auth`, USGS `net`. */
   auth?: string;
+  azimuthal_gap_deg?: number;
   cdi: number | null;
   depth_km: number | null;
   detail_url?: string;
@@ -36,11 +37,15 @@ export interface EarthquakeEvent {
   longitude: number;
   magnitude: number | null;
   magnitude_type: string;
+  minimum_distance_deg?: number;
   mmi: number | null;
+  num_stations_used?: number;
   place: string;
+  product_types?: string[];
   significance: number | null;
   /** Upstream catalog the solution came from, e.g. "EMSC-RTS". */
   source_catalog?: string;
+  standard_error_s?: number;
   status: 'automatic' | 'reviewed' | 'deleted' | null;
   time: string;
   title: string;
@@ -100,6 +105,7 @@ export interface UsgsProduct<TProperties = Record<string, string | undefined>> {
 /** `losspager` properties read by the detail projection. */
 export interface UsgsLossPagerProperties {
   alertlevel?: string;
+  'review-status'?: string;
 }
 
 /** `shakemap` properties read by the detail projection. */
@@ -107,7 +113,11 @@ export interface UsgsShakeMapProperties {
   maxmmi?: string;
   maxpga?: string;
   maxpgv?: string;
+  'process-timestamp'?: string;
+  'review-status'?: string;
+  reviewstatus?: string;
   'shakemap-code-version'?: string;
+  version?: string;
 }
 
 /** `dyfi` properties read by the detail projection. */
@@ -151,11 +161,15 @@ export interface UsgsGroundFailureProperties {
   'liquefaction-population-1std'?: string;
   'liquefaction-population-alert-color'?: string;
   'liquefaction-population-alert-value'?: string;
+  'rupture-warning'?: string;
+  'shakemap-version'?: string;
 }
 
 /** Per-hazard aggregate hazard and population exposure estimates from a `ground-failure` product. */
 export interface GroundFailureHazardEstimate {
+  /** Modeled area exposed to this hazard, in square kilometers. */
   aggregate_hazard?: number;
+  /** One-standard-deviation range of modeled exposed area, in square kilometers. */
   hazard_1std?: [number, number];
   hazard_alert?: string;
   population?: number;
@@ -210,21 +224,27 @@ export interface EarthquakeEventDetail {
     map_url?: string;
     max_cdi?: number;
     responses?: number;
+    version_updated?: string;
   };
   finite_fault?: {
     model_url?: string;
     rupture_length_km?: number;
     rupture_width_km?: number;
+    version_updated?: string;
   };
   ground_failure?: {
     landslide?: GroundFailureHazardEstimate;
     landslide_alert?: string;
     liquefaction?: GroundFailureHazardEstimate;
     liquefaction_alert?: string;
+    rupture_warning?: boolean;
+    shakemap_version?: number;
+    version_updated?: string;
   };
   losspager?: {
     alert_level?: string;
     report_url?: string;
+    review_status?: string;
     version_updated?: string;
   };
   moment_tensor?: {
@@ -237,10 +257,12 @@ export interface EarthquakeEventDetail {
       code?: string;
       product: 'moment-tensor' | 'focal-mechanism';
       source?: string;
+      version_updated?: string;
     };
     percent_double_couple?: number;
     scalar_moment_nm?: number;
     source?: string;
+    version_updated?: string;
   };
   origin?: {
     azimuthal_gap_deg?: number;
@@ -249,6 +271,7 @@ export interface EarthquakeEventDetail {
     horizontal_error_km?: number;
     num_stations_used?: number;
     review_status?: string;
+    version_updated?: string;
   };
   shakemap?: {
     code_version?: string;
@@ -256,6 +279,10 @@ export interface EarthquakeEventDetail {
     max_mmi?: number;
     max_pga?: number;
     max_pgv?: number;
+    process_time?: string;
+    review_status?: string;
+    version?: number;
+    version_updated?: string;
   };
 }
 
@@ -343,9 +370,20 @@ export interface AftershockForecast {
   advisory_window: string;
   created: string;
   expires: string;
+  model?: string;
   next_update?: string;
+  observed?: { magnitude: number; count: number }[];
   windows: AftershockForecastWindow[];
 }
+
+/** Selection of the preferred forecast, earliest revision, or full history. */
+export type ForecastVersion = 'latest' | 'first' | 'all';
+
+/** One catalog revision, keeping the catalog timestamp even when the file is unavailable. */
+export type AftershockForecastRevision = { version_updated?: string } & (
+  | AftershockForecast
+  | { reason: 'fetch_failed' }
+);
 
 /** One probability bracket of a PAGER loss estimate, from `min` (inclusive) to `max` (exclusive). */
 interface PagerLossBin {
@@ -415,6 +453,7 @@ export interface UnavailableInclude {
 /** The include groups an event lookup returns — each present only when requested and available. */
 export interface EventIncludes {
   aftershock_forecast?: AftershockForecast;
+  aftershock_forecasts?: AftershockForecastRevision[];
   arrivals?: EventArrival[];
   dyfi_places?: DyfiPlaces;
   magnitudes?: EventMagnitude[];

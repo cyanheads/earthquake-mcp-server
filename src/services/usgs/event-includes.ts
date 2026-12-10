@@ -13,19 +13,21 @@ import { DYFI_PLACES_FILE, projectDyfiPlaces } from './dyfi-places.js';
 import {
   PAGER_FILES,
   productAlertLevel,
-  productUpdateTimeIso,
   projectPagerEstimates,
   projectPagerVersions,
   selectFirstPublishedPager,
   sortPagerProducts,
 } from './pager-estimates.js';
-import { maybe, num } from './product-fields.js';
+import { maybe, num, productUpdateTimeIso } from './product-fields.js';
 import { parsePhaseData, projectArrivals, projectMagnitudes } from './quakeml.js';
 import {
+  type AftershockForecast,
+  type AftershockForecastRevision,
   EVENT_INCLUDE_GROUPS,
   type EventIncludeGroup,
   type EventIncludes,
   type EventOrigin,
+  type ForecastVersion,
   type PagerEstimates,
   type PagerVersion,
   type PagerVersionSummary,
@@ -43,11 +45,19 @@ type SupersededProductsFetcher = () => Promise<
   Record<string, UsgsProduct[] | undefined> | undefined
 >;
 
-/** Optional settings for {@link loadEventIncludes}. */
-export interface LoadEventIncludesOptions {
-  fetchSupersededProducts?: SupersededProductsFetcher;
+/** Version selectors and shared lookup budget for the include groups. */
+interface LoadEventIncludesOptions {
+  deadline: number;
+  fetchSupersededProducts: SupersededProductsFetcher;
+  forecastVersion?: ForecastVersion;
   pagerVersion?: PagerVersion;
 }
+
+type ForecastOutcome =
+  | { kind: 'forecast'; forecast: AftershockForecast }
+  | { kind: 'history'; revisions: AftershockForecastRevision[] }
+  | { kind: 'not_published' }
+  | { kind: 'fetch_failed' };
 
 type PagerOutcome =
   | { kind: 'estimates'; pager: PagerEstimates }
@@ -108,7 +118,7 @@ async function resolvePagerInclude(
   products: Record<string, UsgsProduct[] | undefined> | undefined,
   pagerVersion: PagerVersion,
   fetchText: ProductTextFetcher,
-  fetchSupersededProducts: SupersededProductsFetcher | undefined,
+  fetchSupersededProducts: SupersededProductsFetcher,
   ctx: Context,
 ): Promise<PagerOutcome> {
   if (pagerVersion === 'latest') {
@@ -124,10 +134,6 @@ async function resolvePagerInclude(
   }
 
   if (!products?.losspager?.length) return { kind: 'not_published' };
-  if (!fetchSupersededProducts) {
-    throw new Error('fetchSupersededProducts is required when pagerVersion is not "latest".');
-  }
-
   const outcome = await settle(
     async (): Promise<PagerOutcome> => {
       const supersededProducts = await fetchSupersededProducts();
@@ -211,6 +217,83 @@ async function settle<T>(
   }
 }
 
+async function resolveForecastInclude(
+  products: Record<string, UsgsProduct[] | undefined> | undefined,
+  fetchText: ProductTextFetcher,
+  ctx: Context,
+  { deadline, forecastVersion, fetchSupersededProducts }: LoadEventIncludesOptions,
+): Promise<ForecastOutcome> {
+  const readForecast = (url: string) =>
+    settle(async () => projectAftershockForecast(await fetchText(url)), 'Aftershock forecast', ctx);
+  const forecastUrl = (product: UsgsProduct | undefined) =>
+    product?.contents?.['forecast.json']?.url;
+  const readSingle = async (product: UsgsProduct | undefined): Promise<ForecastOutcome> => {
+    const url = forecastUrl(product);
+    if (url == null) return { kind: 'not_published' };
+    const forecast = await readForecast(url);
+    return forecast ? { kind: 'forecast', forecast } : { kind: 'fetch_failed' };
+  };
+
+  if (forecastVersion === undefined || forecastVersion === 'latest') {
+    return readSingle(products?.oaf?.[0]);
+  }
+  if (!products?.oaf?.length) return { kind: 'not_published' };
+
+  const versions = await settle(
+    async () => {
+      const history = (await fetchSupersededProducts())?.oaf;
+      // The preferred event listed a forecast. A missing history cannot establish its absence.
+      if (!history?.length) return;
+      return history
+        .filter((product) => product.status?.trim().toUpperCase() !== 'DELETE')
+        .map((product) => {
+          const versionUpdated = productUpdateTimeIso(product.updateTime);
+          return {
+            product,
+            versionUpdated,
+            sortTime: versionUpdated === undefined ? Infinity : Date.parse(versionUpdated),
+          };
+        })
+        .sort((a, b) => a.sortTime - b.sortTime);
+    },
+    'Aftershock forecast history',
+    ctx,
+  );
+  if (versions === undefined) return { kind: 'fetch_failed' };
+  if (versions.length === 0) return { kind: 'not_published' };
+  if (forecastVersion === 'first') {
+    // An undated revision may precede every dated one.
+    if (versions.some((version) => version.versionUpdated === undefined))
+      return { kind: 'fetch_failed' };
+    return readSingle(versions[0]?.product);
+  }
+
+  const revisions = versions.map<AftershockForecastRevision>(({ versionUpdated }) => ({
+    ...maybe('version_updated', versionUpdated),
+    reason: 'fetch_failed',
+  }));
+  const queue = versions.entries();
+  const download = async () => {
+    while (Date.now() < deadline && !ctx.signal?.aborted) {
+      const next = queue.next();
+      if (next.done) return;
+      const [index, { product, versionUpdated }] = next.value;
+      const url = forecastUrl(product);
+      if (url == null) continue;
+      const forecast = await readForecast(url);
+      if (forecast && Date.now() < deadline) {
+        revisions[index] = { ...forecast, ...maybe('version_updated', versionUpdated) };
+      }
+    }
+  };
+  const workers = await Promise.allSettled(
+    Array.from({ length: Math.min(4, versions.length) }, download),
+  );
+  for (const worker of workers) settledValue(worker);
+  ctx.signal?.throwIfAborted();
+  return { kind: 'history', revisions };
+}
+
 /** Run a synchronous projection; a throw degrades to `undefined`. */
 function attempt<T>(project: () => T, label: string, ctx: Context): T | undefined {
   try {
@@ -227,10 +310,11 @@ function attempt<T>(project: () => T, label: string, ctx: Context): T | undefine
  * Resolve the requested groups against an event's products. `origins` reads the
  * response already fetched; `magnitudes` and `arrivals` share one fetch of the
  * preferred `phase-data` product's `quakeml.xml`; `aftershock_forecast` fetches the
- * `oaf` product's `forecast.json`; `pager` fetches the requested `losspager` version's
+ * requested `oaf` versions' `forecast.json`; `pager` fetches the requested `losspager` version's
  * JSON files (or chronological version timeline via `includesuperseded=true` for
  * `first`/`all`); `dyfi_places` fetches the preferred `dyfi` product's `cdi_zip.txt`.
- * Every download runs concurrently. A group whose product the event lacks — for
+ * Independent groups run concurrently; forecast history caps its downloads at four.
+ * A group whose product the event lacks — for
  * `pager`, a product that lists no alerts or no exposures file — is `not_published`
  * with no request; a failed fetch or projection is `fetch_failed`. Cancellation
  * propagates.
@@ -240,7 +324,7 @@ export async function loadEventIncludes(
   products: Record<string, UsgsProduct[] | undefined> | undefined,
   fetchText: ProductTextFetcher,
   ctx: Context,
-  options: LoadEventIncludesOptions = {},
+  options: LoadEventIncludesOptions,
 ): Promise<EventIncludes> {
   const wants = (group: EventIncludeGroup) => groups.includes(group);
   const unavailable = new Map<EventIncludeGroup, UnavailableInclude['reason']>();
@@ -249,19 +333,14 @@ export async function loadEventIncludes(
 
   const phaseGroups = groups.filter((g) => g === 'magnitudes' || g === 'arrivals');
   const phaseUrl = products?.['phase-data']?.[0]?.contents?.['quakeml.xml']?.url;
-  const forecastUrl = products?.oaf?.[0]?.contents?.['forecast.json']?.url;
   const dyfiUrl = products?.dyfi?.[0]?.contents?.[DYFI_PLACES_FILE]?.url;
 
-  const [phaseEvent, forecast, pagerOutcome, dyfiPlaces] = await Promise.all([
+  const [phaseEvent, forecastOutcome, pagerOutcome, dyfiPlaces] = await Promise.all([
     phaseGroups.length > 0 && phaseUrl != null
       ? settle(async () => parsePhaseData(await fetchText(phaseUrl)), 'Phase-data QuakeML', ctx)
       : undefined,
-    wants('aftershock_forecast') && forecastUrl != null
-      ? settle(
-          async () => projectAftershockForecast(await fetchText(forecastUrl)),
-          'Aftershock forecast',
-          ctx,
-        )
+    wants('aftershock_forecast')
+      ? resolveForecastInclude(products, fetchText, ctx, options)
       : undefined,
     wants('pager')
       ? resolvePagerInclude(products, pagerVersion, fetchText, options.fetchSupersededProducts, ctx)
@@ -295,13 +374,22 @@ export async function loadEventIncludes(
     }
   }
 
-  if (wants('aftershock_forecast')) {
-    if (forecastUrl == null) unavailable.set('aftershock_forecast', 'not_published');
-    else if (forecast == null) unavailable.set('aftershock_forecast', 'fetch_failed');
-    else includes.aftershock_forecast = forecast;
+  if (forecastOutcome !== undefined) {
+    switch (forecastOutcome.kind) {
+      case 'forecast':
+        includes.aftershock_forecast = forecastOutcome.forecast;
+        break;
+      case 'history':
+        includes.aftershock_forecasts = forecastOutcome.revisions;
+        break;
+      case 'not_published':
+      case 'fetch_failed':
+        unavailable.set('aftershock_forecast', forecastOutcome.kind);
+        break;
+    }
   }
 
-  if (wants('pager') && pagerOutcome !== undefined) {
+  if (pagerOutcome !== undefined) {
     switch (pagerOutcome.kind) {
       case 'estimates':
         includes.pager = pagerOutcome.pager;
@@ -310,10 +398,8 @@ export async function loadEventIncludes(
         includes.pager_versions = pagerOutcome.versions;
         break;
       case 'not_published':
-        unavailable.set('pager', 'not_published');
-        break;
       case 'fetch_failed':
-        unavailable.set('pager', 'fetch_failed');
+        unavailable.set('pager', pagerOutcome.kind);
         break;
     }
   }
@@ -325,9 +411,10 @@ export async function loadEventIncludes(
   }
 
   if (unavailable.size > 0) {
-    includes.unavailable_includes = EVENT_INCLUDE_GROUPS.filter((g) => unavailable.has(g)).map(
-      (group) => ({ group, reason: unavailable.get(group) as UnavailableInclude['reason'] }),
-    );
+    includes.unavailable_includes = EVENT_INCLUDE_GROUPS.flatMap((group) => {
+      const reason = unavailable.get(group);
+      return reason === undefined ? [] : [{ group, reason }];
+    });
   }
   return includes;
 }

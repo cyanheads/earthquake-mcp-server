@@ -17,7 +17,14 @@ import { projectPagerEstimates } from '@/services/usgs/pager-estimates.js';
 import { parsePhaseData, projectArrivals, projectMagnitudes } from '@/services/usgs/quakeml.js';
 import { EVENT_INCLUDE_GROUPS, type EventIncludeGroup } from '@/services/usgs/types.js';
 import { UsgsService } from '@/services/usgs/usgs-service.js';
-import { fixture, hang, pagerFiles, stubUsgsEvent } from '../helpers/usgs-fetch-stub.js';
+import {
+  delayedResponse,
+  fixture,
+  hang,
+  oafRevision,
+  pagerFiles,
+  stubUsgsEvent,
+} from '../helpers/usgs-fetch-stub.js';
 
 const service = (timeoutMs = 5000) =>
   new UsgsService({} as AppConfig, {} as StorageService, 'https://earthquake.usgs.gov', timeoutMs);
@@ -249,6 +256,30 @@ describe('QuakeML projection', () => {
 });
 
 describe('aftershock forecast projection', () => {
+  it('projects sparse observed thresholds and the named model without inventing counts', () => {
+    const raw = JSON.parse(fixture('us6000qw60.forecast.json'));
+    raw.observations = [
+      { magnitude: 3, count: 126 },
+      { magnitude: 5, count: 80 },
+      { magnitude: 7, count: 0 },
+    ];
+    raw.model = {
+      name: 'Epidemic-Type aftershock model (Bayesian Combination)',
+      parameters: { ignored: 1 },
+    };
+    const forecast = projectAftershockForecast(JSON.stringify(raw));
+    expect(forecast.observed).toEqual([
+      { magnitude: 3, count: 126 },
+      { magnitude: 5, count: 80 },
+      { magnitude: 7, count: 0 },
+    ]);
+    expect(forecast.model).toBe('Epidemic-Type aftershock model (Bayesian Combination)');
+    delete raw.model;
+    delete raw.observations;
+    expect(projectAftershockForecast(JSON.stringify(raw))).not.toHaveProperty('observed');
+    expect(projectAftershockForecast(JSON.stringify(raw))).not.toHaveProperty('model');
+  });
+
   it('returns every window and bin in upstream order with ISO times', () => {
     const forecast = projectAftershockForecast(fixture('us6000u18k.forecast.json'));
     expect(forecast).toMatchObject({
@@ -477,6 +508,8 @@ describe('UsgsService.getEvent — include requests', () => {
       'https://earthquake.usgs.gov/product/oaf/us6000u18k/us/1793030666272/forecast.json',
     ]);
     expect(result.aftershock_forecast?.windows).toHaveLength(4);
+    expect(result.aftershock_forecast?.created).toBe('2026-10-26T15:54:39.480Z');
+    expect(result).not.toHaveProperty('aftershock_forecasts');
   });
 
   it('runs the phase-data, forecast, PAGER, and DYFI requests concurrently', async () => {
@@ -535,6 +568,7 @@ describe('UsgsService.getEvent — the pager group', () => {
     // detail.losspager is unchanged by the group.
     expect(result.detail?.losspager).toEqual({
       alert_level: 'orange',
+      review_status: 'automatic',
       version_updated: '2026-11-03T16:39:48.986Z',
       report_url: pagerUrl('onepager.pdf'),
     });
@@ -809,6 +843,119 @@ describe('UsgsService.getEvent — a failed product degrades only its groups', (
 });
 
 describe('UsgsService.getEvent — one deadline and cancellation', () => {
+  const forecastEvent = 'us6000u18k';
+  const histories = [6000, 1000, 4000, 2000, 5000, 3000, 7000];
+  const historyBody = () => {
+    const event = JSON.parse(fixture(`${forecastEvent}.detail.json`));
+    event.properties.products.oaf = histories.map((version) => oafRevision(version));
+    return Response.json(event);
+  };
+
+  it.each(['first', 'all'] as const)(
+    'reports an unavailable %s forecast when history contradicts the preferred event',
+    async (forecastVersion) => {
+      const event = JSON.parse(fixture(`${forecastEvent}.detail.json`));
+      delete event.properties.products.oaf;
+      const { urls } = stubUsgsEvent(forecastEvent, {}, undefined, () => Response.json(event));
+      const result = await service().getEvent(
+        forecastEvent,
+        createMockContext(),
+        ['aftershock_forecast', 'origins'],
+        'latest',
+        forecastVersion,
+      );
+      expect(result.event.id).toBe(forecastEvent);
+      expect(result.origins?.length).toBeGreaterThan(0);
+      expect(result.unavailable_includes).toEqual([
+        { group: 'aftershock_forecast', reason: 'fetch_failed' },
+      ]);
+      expect(urls).toHaveLength(2);
+    },
+  );
+
+  it('limits in-flight body reads to four and leaves every unfinished revision in the history', async () => {
+    vi.useFakeTimers();
+    const bytes = new TextEncoder().encode(fixture(`${forecastEvent}.forecast.json`));
+    const openBodies = new Map<number, ReadableStreamDefaultController<Uint8Array>>();
+    const interrupted: number[] = [];
+    const { urls } = stubUsgsEvent(
+      forecastEvent,
+      {
+        oaf: (url, init) => {
+          const version = Number(url.pathname.split('/')[5]);
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(bytes.subarray(0, 1));
+                openBodies.set(version, controller);
+                init?.signal?.addEventListener(
+                  'abort',
+                  () => {
+                    if (!openBodies.delete(version)) return;
+                    interrupted.push(version);
+                    controller.error(init.signal?.reason);
+                  },
+                  { once: true },
+                );
+              },
+            }),
+          );
+        },
+      },
+      undefined,
+      (_url, init) => delayedResponse(45_000, historyBody, init),
+    );
+    const promise = service(49_000).getEvent(
+      forecastEvent,
+      createMockContext(),
+      ['aftershock_forecast'],
+      'latest',
+      'all',
+    );
+    await vi.advanceTimersByTimeAsync(45_000);
+    expect([...openBodies.keys()]).toEqual([1000, 2000, 3000, 4000]);
+    const first = openBodies.get(1000)!;
+    openBodies.delete(1000);
+    first.enqueue(bytes.subarray(1));
+    first.close();
+    await vi.advanceTimersByTimeAsync(0);
+    expect([...openBodies.keys()]).toEqual([2000, 3000, 4000, 5000]);
+    await vi.advanceTimersByTimeAsync(5_000);
+    const result = await promise;
+    expect(interrupted.sort()).toEqual([2000, 3000, 4000, 5000]);
+    expect(urls.filter((url) => url.includes('/product/oaf/'))).toHaveLength(5);
+    expect(result.aftershock_forecasts).toEqual([
+      expect.objectContaining({
+        version_updated: '1970-01-01T00:00:01.000Z',
+        created: '2026-10-26T15:54:39.480Z',
+      }),
+      ...[2, 3, 4, 5, 6, 7].map((second) => ({
+        version_updated: `1970-01-01T00:00:0${second}.000Z`,
+        reason: 'fetch_failed',
+      })),
+    ]);
+    expect(result.unavailable_includes).toBeUndefined();
+  });
+
+  it('cancels all active forecast downloads without opening queued revisions', async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    const { urls } = stubUsgsEvent(forecastEvent, { oaf: hang }, undefined, historyBody);
+    const pending = service().getEvent(
+      forecastEvent,
+      createMockContext({ signal: controller.signal }),
+      ['aftershock_forecast'],
+      'latest',
+      'all',
+    );
+    const rejected = expect(pending).rejects.toThrow(/abort|cancel/i);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(urls.filter((url) => url.includes('/product/oaf/'))).toHaveLength(4);
+    controller.abort();
+    await rejected;
+    expect(urls.filter((url) => url.includes('/product/oaf/'))).toHaveLength(4);
+  });
+
   it('bounds the event request and the product requests with one 50 s deadline', async () => {
     vi.useFakeTimers();
     const started = Date.now();
@@ -1037,6 +1184,7 @@ describe('UsgsService.getEvent — PAGER version history and version_updated (is
     expect(urls.some((u) => u.includes('includesuperseded=true'))).toBe(false);
     expect(result.detail?.losspager).toEqual({
       alert_level: 'orange',
+      review_status: 'automatic',
       version_updated: '2026-11-03T16:39:48.986Z',
       report_url: pagerUrl('onepager.pdf'),
     });

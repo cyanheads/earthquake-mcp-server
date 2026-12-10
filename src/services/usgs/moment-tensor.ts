@@ -3,7 +3,7 @@
  * @module services/usgs/moment-tensor
  */
 
-import { maybe, num } from './product-fields.js';
+import { maybe, num, productUpdateTimeIso } from './product-fields.js';
 import type {
   EarthquakeEventDetail,
   NodalPlane,
@@ -30,7 +30,12 @@ function readSolution(product: ProductType, entry: UsgsProduct<UsgsNodalPlanePro
   return {
     first: readPlane(entry.properties, 1),
     second: readPlane(entry.properties, 2),
-    provenance: { product, ...maybe('source', entry.source), ...maybe('code', entry.code) },
+    provenance: {
+      product,
+      ...maybe('source', entry.source),
+      ...maybe('code', entry.code),
+      ...maybe('version_updated', productUpdateTimeIso(entry.updateTime)),
+    },
   };
 }
 
@@ -68,6 +73,7 @@ export function projectMomentTensor(
     ...maybe('magnitude_type', properties?.['derived-magnitude-type']),
     ...maybe('percent_double_couple', num(properties?.['percent-double-couple'])),
     ...maybe('source', preferred?.source),
+    ...maybe('version_updated', productUpdateTimeIso(preferred?.updateTime)),
     ...maybe('nodal_plane_1', solution?.first),
     ...maybe('nodal_plane_2', solution?.second),
     ...maybe(

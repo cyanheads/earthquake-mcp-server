@@ -95,9 +95,60 @@ describe('event and FDSN regressions — real service wire path', () => {
         expect(err).toMatchObject({ data: { retryable: false } });
       }
       expect(JSON.stringify(err)).not.toContain('private');
-      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock).toHaveBeenCalledTimes(status === 409 ? 4 : 2);
     },
   );
+
+  it('returns the deleted record and a concrete replacement search through both entry points', async () => {
+    const eventId = 'nn00927680';
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      expect(url.searchParams.get('eventid')).toBe(eventId);
+      return url.searchParams.get('includedeleted') === 'true'
+        ? Response.json({
+            type: 'Feature',
+            id: 'preferred',
+            properties: {
+              ids: ',preferred,nn00927680,',
+              status: 'deleted',
+              time: 1796081346570,
+              mag: 0,
+              magType: null,
+            },
+            geometry: { type: 'Point', coordinates: [-115.3061, 36.2564, null] },
+          })
+        : new Response('deleted', { status: 409 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await runToolContract(earthquakeGetEvent, { event_id: eventId });
+    const data = {
+      reason: 'event_deleted',
+      retryable: false,
+      time: '2026-11-30T23:29:06.570Z',
+      latitude: 36.2564,
+      longitude: -115.3061,
+      magnitude: 0,
+      recovery: { hint: expect.stringContaining('radius_km=100') },
+    };
+    expect(result.structuredContent).toMatchObject({ error: { data } });
+    for (const fact of [
+      '2026-11-30T23:29:06.570Z',
+      '36.2564',
+      '-115.3061',
+      'magnitude 0',
+      'radius_km=100',
+    ]) {
+      expect(JSON.stringify(result.content)).toContain(fact);
+    }
+    expect(JSON.stringify(result.structuredContent)).not.toContain('magnitude_type');
+    await expect(
+      earthquakeEventResource.handler(
+        { event_id: eventId },
+        createMockContext({ errors: earthquakeEventResource.errors }),
+      ),
+    ).rejects.toMatchObject({ code: JsonRpcErrorCode.NotFound, data });
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
 
   it('carries corrected PGV and producer version through tool and resource outputs', async () => {
     const feature = {

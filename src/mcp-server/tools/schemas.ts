@@ -15,30 +15,50 @@ export const EarthquakeEventSchema = z.object({
     .number()
     .nullable()
     .describe('Preferred magnitude; null if not computed (title: "M ?").'),
-  magnitude_type: z.string().describe('Magnitude type (ml, mww, mw, mb, etc.).'),
+  magnitude_type: z
+    .string()
+    .describe('Magnitude type (ml, mww, mw, mb, etc.); "unknown" if unpublished.'),
   time: z.string().describe('ISO 8601 UTC origin time.'),
   updated: z.string().describe('ISO 8601 UTC time this record was last updated.'),
   place: z.string().describe('Nearest named location.'),
   latitude: z.number().describe('Epicenter latitude in decimal degrees.'),
   longitude: z.number().describe('Epicenter longitude in decimal degrees.'),
   depth_km: z.number().nullable().describe('Hypocenter depth in km; null if unmeasured.'),
+  azimuthal_gap_deg: z
+    .number()
+    .optional()
+    .describe('Largest station azimuth gap (degrees), USGS only.'),
+  num_stations_used: z
+    .number()
+    .optional()
+    .describe('Stations used to locate the event, USGS only.'),
+  minimum_distance_deg: z
+    .number()
+    .optional()
+    .describe('Distance to nearest station (degrees), USGS only.'),
+  standard_error_s: z
+    .number()
+    .optional()
+    .describe('RMS arrival-time residual (seconds), USGS only.'),
+  product_types: z
+    .array(z.string())
+    .optional()
+    .describe('USGS product names in source order, if published.'),
   felt: z
     .number()
     .nullable()
     .describe(
-      'DYFI (Did You Feel It?) response count; null if no USGS reports or source has no DYFI (EMSC). Null does not mean unfelt.',
+      'Did You Feel It? report count; null if unreported or EMSC. Null does not mean unfelt.',
     ),
   cdi: z
     .number()
     .nullable()
-    .describe(
-      'Maximum DYFI Community Decimal Intensity (0–12); null if uncomputed or unsupported (EMSC).',
-    ),
+    .describe('Maximum DYFI Community Decimal Intensity (0–12); null if uncomputed or EMSC.'),
   mmi: z
     .number()
     .nullable()
     .describe(
-      'Maximum ShakeMap Modified Mercalli intensity (1–12); null without a ShakeMap, when the ShakeMap computed no intensity, or for EMSC.',
+      'Maximum ShakeMap Modified Mercalli intensity (1–12); null if no computed ShakeMap intensity or EMSC.',
     ),
   alert: z
     .enum(['green', 'yellow', 'orange', 'red'])
@@ -54,13 +74,13 @@ export const EarthquakeEventSchema = z.object({
     .number()
     .nullable()
     .describe(
-      'USGS significance (0–2000+), combining magnitude, felt reports and PAGER; null if uncomputed or for EMSC.',
+      'USGS significance (0–2000+) from magnitude, felt reports and PAGER; null if uncomputed or EMSC.',
     ),
   status: z
     .enum(['automatic', 'reviewed', 'deleted'])
     .nullable()
     .describe(
-      'Review state: automatic (unverified), reviewed (analyst checked), or deleted. Null if unpublished (EMSC, or a USGS record without one of these values); such solutions remain unverified and subject to revision.',
+      'automatic (unverified), reviewed (analyst checked), or deleted. Null for EMSC or unreported USGS state means unverified and subject to revision.',
     ),
   source_catalog: z
     .string()
@@ -74,24 +94,21 @@ export const EarthquakeEventSchema = z.object({
     .string()
     .optional()
     .describe(
-      'QuakeML classification (earthquake, quarry blast, explosion, etc.). EMSC codes decode to USGS names; unknown codes pass through verbatim. Certainty is separate. Absent if unpublished; either catalog includes non-tectonic events.',
+      'QuakeML class, including non-tectonic events in both catalogs. EMSC codes map to USGS names; unknown codes pass through. Certainty is separate. Omitted if unpublished.',
     ),
   event_certainty: z
     .enum(['known', 'suspected', 'unknown', 'unreported'])
     .optional()
     .describe(
-      'EMSC classification certainty: known (asserted), suspected, unknown, or unreported. Suspected is not confirmed. Absent for USGS and unrecognized EMSC codes.',
+      'EMSC certainty: known (asserted), suspected (unconfirmed), unknown, or unreported. Omitted for USGS or unrecognized EMSC codes.',
     ),
   event_url: z.string().optional().describe('USGS event page URL. Present for USGS events only.'),
-  detail_url: z
-    .string()
-    .optional()
-    .describe('URL to fetch the full GeoJSON detail record. Present in USGS list responses.'),
+  detail_url: z.string().optional().describe('Full GeoJSON detail URL from USGS list responses.'),
   associated_ids: z
     .array(z.string())
     .optional()
     .describe(
-      'Other network IDs USGS lists for this event, in upstream order; earthquake_get_event accepts them. Absent when USGS lists none, and for EMSC events.',
+      'Other USGS network IDs in source order, if published. Accepted by earthquake_get_event.',
     ),
 });
 
@@ -112,21 +129,12 @@ const GroundFailureHazardSchema = z.object({
   aggregate_hazard: z
     .number()
     .optional()
-    .describe(
-      'Modeled aggregate hazard metric for this hazard (area-weighted probability index; 0 when no hazard area is modeled).',
-    ),
-  hazard_alert: z
-    .string()
-    .optional()
-    .describe(
-      'Alert color for the aggregate hazard estimate — "green", "yellow", "orange", or "red".',
-    ),
+    .describe('Estimated area exposed to the hazard, in km²; 0 when no exposure is modeled.'),
+  hazard_alert: z.string().optional().describe('Hazard alert: green, yellow, orange, or red.'),
   hazard_1std: z
     .tuple([z.number(), z.number()])
     .optional()
-    .describe(
-      'One-standard-deviation [low, high] range for aggregate_hazard; absent when USGS reports "None" or omits it.',
-    ),
+    .describe('One-standard-deviation exposed-area range [low, high], km², if published.'),
   population: z
     .number()
     .optional()
@@ -134,18 +142,18 @@ const GroundFailureHazardSchema = z.object({
   population_alert: z
     .string()
     .optional()
-    .describe(
-      'Alert color for the population exposure estimate — "green", "yellow", "orange", or "red".',
-    ),
+    .describe('Population alert: green, yellow, orange, or red.'),
   population_1std: z
     .tuple([z.number(), z.number()])
     .optional()
-    .describe(
-      'One-standard-deviation [low, high] range for population; absent when USGS reports "None" or omits it.',
-    ),
+    .describe('One-standard-deviation population range [low, high], if published.'),
 });
 
 type GroundFailureHazardOutput = z.infer<typeof GroundFailureHazardSchema>;
+const ProductVersionUpdatedSchema = z
+  .string()
+  .optional()
+  .describe('Selected product publication time, ISO 8601 UTC.');
 
 /**
  * Curated projection of the analysis products USGS attaches to a single-event
@@ -159,10 +167,11 @@ export const EarthquakeDetailSchema = z.object({
         .string()
         .optional()
         .describe('PAGER impact alert level — "green", "yellow", "orange", or "red".'),
-      version_updated: z
+      version_updated: ProductVersionUpdatedSchema,
+      review_status: z
         .string()
         .optional()
-        .describe('ISO 8601 UTC timestamp when USGS published this PAGER version.'),
+        .describe('Review state published for this PAGER version.'),
       report_url: z
         .string()
         .optional()
@@ -170,14 +179,15 @@ export const EarthquakeDetailSchema = z.object({
     })
     .optional()
     .describe(
-      'PAGER alert, version timestamp, and report link. The fatality and economic-loss brackets behind the alert, and population exposure, come from the pager include group of earthquake_get_event. Absent without projected fields.',
+      'PAGER alert, revision and report. Request the pager include for fatality and economic-loss brackets and population exposure.',
     ),
   shakemap: z
     .object({
-      code_version: z
-        .string()
-        .optional()
-        .describe('ShakeMap producer code version reported by USGS.'),
+      version_updated: ProductVersionUpdatedSchema,
+      version: z.number().int().optional().describe('ShakeMap revision number.'),
+      review_status: z.string().optional().describe('Review state published for this ShakeMap.'),
+      process_time: z.string().optional().describe('ShakeMap processing time, ISO 8601 UTC.'),
+      code_version: z.string().optional().describe('ShakeMap software version.'),
       max_mmi: z
         .number()
         .optional()
@@ -187,17 +197,18 @@ export const EarthquakeDetailSchema = z.object({
       max_pga: z
         .number()
         .optional()
-        .describe('Maximum modeled peak ground acceleration, in g (fraction of standard gravity).'),
-      max_pgv: z.number().optional().describe('Maximum modeled peak ground velocity, in cm/s.'),
+        .describe('Maximum modeled peak ground acceleration, g (fraction of standard gravity).'),
+      max_pgv: z.number().optional().describe('Maximum modeled peak ground velocity, cm/s.'),
       intensity_map_url: z
         .string()
         .optional()
         .describe('URL of the rendered ShakeMap intensity map image.'),
     })
     .optional()
-    .describe('ShakeMap modeled ground-motion summary. Absent without projected fields.'),
+    .describe('ShakeMap modeled ground motion, if available.'),
   dyfi: z
     .object({
+      version_updated: ProductVersionUpdatedSchema,
       responses: z.number().optional().describe('Public DYFI (Did You Feel It?) report count.'),
       max_cdi: z
         .number()
@@ -206,9 +217,12 @@ export const EarthquakeDetailSchema = z.object({
       map_url: z.string().optional().describe('URL of the rendered DYFI intensity map image.'),
     })
     .optional()
-    .describe('Felt-report summary. Absent without projected fields.'),
+    .describe('Felt-report summary, if available.'),
   moment_tensor: z
     .object({
+      version_updated: ProductVersionUpdatedSchema.describe(
+        'Preferred tensor publication time, ISO 8601 UTC. Absent for focal-only solutions.',
+      ),
       scalar_moment_nm: z.number().optional().describe('Scalar seismic moment, newton-metres.'),
       derived_depth_km: z.number().optional().describe('Moment-tensor centroid depth, km.'),
       magnitude: z.number().optional().describe('Magnitude from the preferred moment tensor.'),
@@ -232,39 +246,45 @@ export const EarthquakeDetailSchema = z.object({
           product: z.enum(['moment-tensor', 'focal-mechanism']).describe('USGS product type.'),
           source: z.string().optional().describe('Network that contributed the nodal planes.'),
           code: z.string().optional().describe('Code of the product supplying the nodal planes.'),
+          version_updated: ProductVersionUpdatedSchema,
         })
         .optional()
         .describe('Product supplying the returned nodal plane or planes.'),
     })
     .optional()
-    .describe('Focal mechanism; absent without projected fields.'),
+    .describe('Focal mechanism, if available.'),
   ground_failure: z
     .object({
+      version_updated: ProductVersionUpdatedSchema,
+      shakemap_version: z
+        .number()
+        .int()
+        .optional()
+        .describe('ShakeMap revision used for this ground-failure estimate.'),
+      rupture_warning: z
+        .boolean()
+        .optional()
+        .describe('Whether the ground-failure product carries a rupture warning.'),
       landslide_alert: z
         .string()
         .optional()
-        .describe(
-          'Overall landslide alert level — "green", "yellow", "orange", or "red" (higher of hazard and population alerts).',
-        ),
+        .describe('Landslide alert: higher of hazard and population alerts (green to red).'),
       landslide: GroundFailureHazardSchema.optional().describe(
-        'Landslide aggregate hazard and population exposure estimates behind landslide_alert; absent when no estimate fields are published.',
+        'Landslide area and population exposure, if estimated.',
       ),
       liquefaction_alert: z
         .string()
         .optional()
-        .describe(
-          'Overall liquefaction alert level — "green", "yellow", "orange", or "red" (higher of hazard and population alerts).',
-        ),
+        .describe('Liquefaction alert: higher of hazard and population alerts (green to red).'),
       liquefaction: GroundFailureHazardSchema.optional().describe(
-        'Liquefaction aggregate hazard and population exposure estimates behind liquefaction_alert; absent when no estimate fields are published.',
+        'Liquefaction area and population exposure, if estimated.',
       ),
     })
     .optional()
-    .describe(
-      'Secondary-hazard (landslide and liquefaction) alert levels and underlying hazard and population estimates. Absent without projected fields.',
-    ),
+    .describe('Landslide and liquefaction alerts and estimates, if available.'),
   origin: z
     .object({
+      version_updated: ProductVersionUpdatedSchema,
       azimuthal_gap_deg: z
         .number()
         .optional()
@@ -284,7 +304,7 @@ export const EarthquakeDetailSchema = z.object({
         .string()
         .optional()
         .describe(
-          'How the depth was set, as published, e.g. "from location" or "operator assigned" (fixed, not solved for).',
+          'Depth method as published. "Operator assigned" means fixed; "from location" means solved.',
         ),
       review_status: z
         .string()
@@ -292,11 +312,10 @@ export const EarthquakeDetailSchema = z.object({
         .describe('Origin review state published by its network.'),
     })
     .optional()
-    .describe(
-      'Location-quality metrics for the preferred origin; absent without projected fields.',
-    ),
+    .describe('Preferred origin location quality, if available.'),
   finite_fault: z
     .object({
+      version_updated: ProductVersionUpdatedSchema,
       rupture_length_km: z
         .number()
         .optional()
@@ -308,7 +327,7 @@ export const EarthquakeDetailSchema = z.object({
       model_url: z.string().optional().describe('URL of the finite-fault rupture model file.'),
     })
     .optional()
-    .describe('Finite-fault rupture model for large events; absent without projected fields.'),
+    .describe('Finite-fault rupture model for large events, if available.'),
 });
 
 /** Inferred from EarthquakeDetailSchema — the product projection for a single event. */
@@ -349,13 +368,13 @@ function formatGroundFailureHazard(
   if (!estimate) return head;
   const hazardParts: string[] = [];
   if (estimate.aggregate_hazard !== undefined) {
-    hazardParts.push(`aggregate hazard: ${estimate.aggregate_hazard}`);
+    hazardParts.push(`aggregate hazard: ${estimate.aggregate_hazard} km²`);
   }
   if (estimate.hazard_alert !== undefined) {
     hazardParts.push(`hazard alert: ${literalText(estimate.hazard_alert)}`);
   }
   if (estimate.hazard_1std !== undefined) {
-    hazardParts.push(`hazard 1-std: ${estimate.hazard_1std[0]} to ${estimate.hazard_1std[1]}`);
+    hazardParts.push(`hazard 1-std: ${estimate.hazard_1std[0]} to ${estimate.hazard_1std[1]} km²`);
   }
   const popParts: string[] = [];
   if (estimate.population !== undefined) {
@@ -391,6 +410,7 @@ export function formatEventDetail(detail: EarthquakeDetailOutput | undefined): s
     lines.push(
       `**PAGER:** Alert level: ${detailValue(pager.alert_level)}` +
         (pager.version_updated ? ` | Updated: ${literalText(pager.version_updated)}` : '') +
+        (pager.review_status ? ` | Review status: ${literalText(pager.review_status)}` : '') +
         (pager.report_url ? ` | Report: ${link(pager.report_url)}` : ''),
     );
   }
@@ -401,6 +421,10 @@ export function formatEventDetail(detail: EarthquakeDetailOutput | undefined): s
       `**ShakeMap:** Max MMI: ${detailValue(shakemap.max_mmi)} | ` +
         `Max PGA: ${detailValue(shakemap.max_pga, ' g')} | ` +
         `Max PGV: ${detailValue(shakemap.max_pgv, ' cm/s')}` +
+        (shakemap.version !== undefined ? ` | Revision: ${shakemap.version}` : '') +
+        (shakemap.version_updated ? ` | Updated: ${literalText(shakemap.version_updated)}` : '') +
+        (shakemap.process_time ? ` | Processed: ${literalText(shakemap.process_time)}` : '') +
+        (shakemap.review_status ? ` | Review status: ${literalText(shakemap.review_status)}` : '') +
         (shakemap.code_version ? ` | Code version: ${literalText(shakemap.code_version)}` : '') +
         (shakemap.intensity_map_url ? ` | Intensity map: ${link(shakemap.intensity_map_url)}` : ''),
     );
@@ -411,6 +435,7 @@ export function formatEventDetail(detail: EarthquakeDetailOutput | undefined): s
     lines.push(
       `**DYFI:** Responses: ${detailValue(dyfi.responses)} | ` +
         `Max CDI: ${detailValue(dyfi.max_cdi)}` +
+        (dyfi.version_updated ? ` | Updated: ${literalText(dyfi.version_updated)}` : '') +
         (dyfi.map_url ? ` | Map: ${link(dyfi.map_url)}` : ''),
     );
   }
@@ -430,6 +455,8 @@ export function formatEventDetail(detail: EarthquakeDetailOutput | undefined): s
       if (provenance.source !== undefined)
         attribution.push(`source: ${literalText(provenance.source)}`);
       if (provenance.code !== undefined) attribution.push(`code: ${literalText(provenance.code)}`);
+      if (provenance.version_updated !== undefined)
+        attribution.push(`updated: ${literalText(provenance.version_updated)}`);
       planes.push(`Nodal planes from: ${attribution.join(' / ')}`);
     }
     const hasTensorMetadata =
@@ -438,7 +465,8 @@ export function formatEventDetail(detail: EarthquakeDetailOutput | undefined): s
       tensor.magnitude !== undefined ||
       tensor.magnitude_type !== undefined ||
       tensor.percent_double_couple !== undefined ||
-      tensor.source !== undefined;
+      tensor.source !== undefined ||
+      tensor.version_updated !== undefined;
     if (hasTensorMetadata || provenance?.product !== 'focal-mechanism') {
       const metadata = [
         `Scalar moment: ${detailValue(tensor.scalar_moment_nm, ' N·m')}`,
@@ -452,6 +480,8 @@ export function formatEventDetail(detail: EarthquakeDetailOutput | undefined): s
       }
       if (tensor.source !== undefined)
         metadata.push(`Tensor source: ${literalText(tensor.source)}`);
+      if (tensor.version_updated !== undefined)
+        metadata.push(`Updated: ${literalText(tensor.version_updated)}`);
       lines.push(`**Moment tensor:** ${[...metadata, ...planes].join(' | ')}`);
     } else {
       lines.push(`**Focal mechanism:** ${planes.join(' | ')}`);
@@ -462,7 +492,14 @@ export function formatEventDetail(detail: EarthquakeDetailOutput | undefined): s
   if (failure) {
     lines.push(
       `**Ground failure:** ${formatGroundFailureHazard('Landslide', failure.landslide_alert, failure.landslide)} | ` +
-        `${formatGroundFailureHazard('Liquefaction', failure.liquefaction_alert, failure.liquefaction)}`,
+        `${formatGroundFailureHazard('Liquefaction', failure.liquefaction_alert, failure.liquefaction)}` +
+        (failure.version_updated ? ` | Updated: ${literalText(failure.version_updated)}` : '') +
+        (failure.shakemap_version !== undefined
+          ? ` | ShakeMap revision: ${failure.shakemap_version}`
+          : '') +
+        (failure.rupture_warning !== undefined
+          ? ` | Rupture warning: ${failure.rupture_warning}`
+          : ''),
     );
   }
 
@@ -474,7 +511,8 @@ export function formatEventDetail(detail: EarthquakeDetailOutput | undefined): s
         `Horizontal error: ${detailValue(origin.horizontal_error_km, ' km')} | ` +
         `Depth error: ${detailValue(origin.depth_error_km, ' km')} | ` +
         (origin.depth_type ? `Depth type: ${literalText(origin.depth_type)} | ` : '') +
-        `Review status: ${detailValue(origin.review_status)}`,
+        `Review status: ${detailValue(origin.review_status)}` +
+        (origin.version_updated ? ` | Updated: ${literalText(origin.version_updated)}` : ''),
     );
   }
 
@@ -483,6 +521,7 @@ export function formatEventDetail(detail: EarthquakeDetailOutput | undefined): s
     lines.push(
       `**Finite fault:** Rupture length: ${detailValue(fault.rupture_length_km, ' km')} | ` +
         `Rupture width: ${detailValue(fault.rupture_width_km, ' km')}` +
+        (fault.version_updated ? ` | Updated: ${literalText(fault.version_updated)}` : '') +
         (fault.model_url ? ` | Model: ${link(fault.model_url)}` : ''),
     );
   }
@@ -515,6 +554,15 @@ export function formatEvent(event: EarthquakeEventOutput): string[] {
   }
   lines.push(`**Time:** ${literalText(event.time)} | **Updated:** ${literalText(event.updated)}`);
   lines.push(`**Location:** ${event.latitude}°, ${event.longitude}°`);
+  const quality = segments([
+    ['Azimuthal gap', event.azimuthal_gap_deg, '°'],
+    ['Stations used', event.num_stations_used],
+    ['Nearest station', event.minimum_distance_deg, '°'],
+    ['RMS residual', event.standard_error_s, ' s'],
+  ]);
+  if (quality) lines.push(`**Location quality:** ${quality}`);
+  if (event.product_types)
+    lines.push(`**USGS products:** ${event.product_types.map(literalText).join(', ')}`);
 
   // Provenance — review state plus whatever catalog/agency the source named.
   // A null status is rendered, never dropped: it means the source publishes none.
@@ -560,9 +608,9 @@ export function formatEvent(event: EarthquakeEventOutput): string[] {
 /** One contributed origin solution. */
 export const EventOriginSchema = z
   .object({
-    source: z.string().optional().describe('Network that contributed this origin product.'),
+    source: z.string().optional().describe('Origin contributor network.'),
     event_id: z.string().optional().describe("Contributing network's ID for the event."),
-    is_preferred: z.boolean().describe('True for the origin USGS prefers (listed first).'),
+    is_preferred: z.boolean().describe('True for the preferred origin, listed first.'),
     time: z.string().optional().describe('ISO 8601 UTC origin time.'),
     latitude: z.number().optional().describe('Epicenter latitude, decimal degrees.'),
     longitude: z.number().optional().describe('Epicenter longitude, decimal degrees.'),
@@ -588,20 +636,20 @@ export const EventOriginSchema = z
     horizontal_error_km: z.number().optional().describe('Horizontal location uncertainty, km.'),
     depth_error_km: z.number().optional().describe('Depth uncertainty, km.'),
   })
-  .describe('One origin solution from an origin product.');
+  .describe('Contributed origin solution.');
 
 /** One event-level magnitude solution. */
 export const EventMagnitudeSchema = z
   .object({
     type: z.string().optional().describe('Magnitude type, e.g. Mww, mb, Ml.'),
     value: z.number().optional().describe('Magnitude value.'),
-    station_count: z.number().optional().describe('Stations contributing to this magnitude.'),
+    station_count: z.number().optional().describe('Stations used for this magnitude.'),
     evaluation_mode: z
       .string()
       .optional()
       .describe('QuakeML evaluation mode: manual or automatic.'),
     evaluation_status: z.string().optional().describe('QuakeML evaluation status, e.g. reviewed.'),
-    agency: z.string().optional().describe('Agency that computed the magnitude.'),
+    agency: z.string().optional().describe('Magnitude contributor agency.'),
     is_preferred: z.boolean().describe("True for the document's preferred magnitude."),
   })
   .describe('One event-level magnitude solution.');
@@ -621,13 +669,13 @@ export const EventArrivalSchema = z
     time_residual_s: z.number().optional().describe('Travel-time residual, seconds.'),
     distance_deg: z.number().optional().describe('Epicentral distance, degrees.'),
     azimuth_deg: z.number().optional().describe('Azimuth from epicenter to station, degrees.'),
-    time_weight: z.number().optional().describe('Weight of the arrival time in the location.'),
+    time_weight: z.number().optional().describe('Arrival-time weight in the location solution.'),
   })
-  .describe('One phase arrival joined to its pick.');
+  .describe('Phase arrival joined to its pick.');
 
 const ForecastBinSchema = z
   .object({
-    magnitude: z.number().describe('Minimum magnitude of this bin.'),
+    magnitude: z.number().describe('Minimum magnitude for this bin.'),
     probability: z
       .number()
       .describe('Probability (0–1) of at least one aftershock at or above it.'),
@@ -639,21 +687,35 @@ const ForecastBinSchema = z
 
 /** USGS Operational Aftershock Forecast. */
 export const AftershockForecastSchema = z.object({
-  advisory_window: z.string().describe('Window USGS headlines in its advisory, e.g. "1 Week".'),
-  created: z.string().describe('ISO 8601 UTC time the forecast was issued.'),
-  expires: z.string().describe('ISO 8601 UTC expiry of the forecast.'),
+  advisory_window: z.string().describe('Advisory headline window, e.g. "1 Week".'),
+  created: z.string().describe('Issue time, ISO 8601 UTC.'),
+  expires: z.string().describe('Expiry, ISO 8601 UTC.'),
+  model: z.string().optional().describe('Published model name.'),
+  observed: z
+    .array(
+      z
+        .object({
+          magnitude: z.number().describe('Minimum observed magnitude.'),
+          count: z
+            .number()
+            .int()
+            .nonnegative()
+            .describe('Observed count at or above the threshold.'),
+        })
+        .describe('Observed threshold and count.'),
+    )
+    .optional()
+    .describe('Observation counts in source order.'),
   next_update: z
     .string()
     .optional()
-    .describe('ISO 8601 UTC time of the next scheduled update; absent once updates stop.'),
+    .describe('Next scheduled update, ISO 8601 UTC; absent once updates stop.'),
   windows: z
     .array(
       z
         .object({
           label: z.string().describe('Window label, e.g. "1 Day", "1 Week".'),
-          start: z
-            .string()
-            .describe('ISO 8601 UTC window start (the forecast issue time, not now).'),
+          start: z.string().describe('Window start at forecast issue time, ISO 8601 UTC.'),
           end: z.string().describe('ISO 8601 UTC window end.'),
           above_mainshock: z
             .object({
@@ -665,15 +727,39 @@ export const AftershockForecastSchema = z.object({
                 ),
             })
             .optional()
-            .describe(
-              'Chance of an aftershock as large as the mainshock; absent when unpublished.',
-            ),
+            .describe('Chance of an aftershock at least as large as the mainshock, if published.'),
           bins: z.array(ForecastBinSchema).describe('Magnitude bins in upstream order.'),
         })
         .describe('One forecast window.'),
     )
     .describe('Forecast windows in upstream order.'),
 });
+
+const forecastVersionUpdated = z
+  .string()
+  .optional()
+  .describe('Catalog update time, ISO 8601 UTC, if known.');
+
+/** Full forecast revisions and individual download failures, oldest timestamp first. */
+export const AftershockForecastsSchema = z
+  .array(
+    z
+      .union([
+        AftershockForecastSchema.extend({ version_updated: forecastVersionUpdated }).describe(
+          'Available forecast revision.',
+        ),
+        z
+          .object({
+            version_updated: forecastVersionUpdated,
+            reason: z
+              .literal('fetch_failed')
+              .describe('Forecast missing, unreadable, or unfinished at the deadline.'),
+          })
+          .describe('Cataloged revision whose forecast is unavailable.'),
+      ])
+      .describe('Forecast revision or its download failure.'),
+  )
+  .describe('All non-deleted revisions for forecast_version all, oldest first and undated last.');
 
 /** One PAGER loss estimate: its alert level and every probability bracket. */
 const pagerEstimateSchema = (unit: string) =>
@@ -682,7 +768,7 @@ const pagerEstimateSchema = (unit: string) =>
       .string()
       .optional()
       .describe(
-        'Alert level this estimate sets — "green", "yellow", "orange", or "red"; the event alert is the higher of the two estimates. Absent when unpublished.',
+        'Alert for this estimate (green, yellow, orange, red). The event uses the higher alert. Omitted if unpublished.',
       ),
     bins: z
       .array(
@@ -690,45 +776,31 @@ const pagerEstimateSchema = (unit: string) =>
           .object({
             min: z.number().describe(`Lower bound, inclusive, in ${unit}.`),
             max: z.number().describe(`Upper bound, exclusive, in ${unit}.`),
-            color: z
-              .string()
-              .optional()
-              .describe('Alert color of this bracket. Absent when unpublished.'),
-            probability: z
-              .number()
-              .describe('Probability (0–1) that the outcome falls in this bracket.'),
+            color: z.string().optional().describe('Bracket alert color, if published.'),
+            probability: z.number().describe('Probability (0–1) of an outcome in this bracket.'),
           })
           .describe('One probability bracket.'),
       )
-      .describe('Every bracket in upstream order.'),
+      .describe('All brackets in source order.'),
   });
 
 /** USGS PAGER loss estimates and population exposure. */
 export const PagerEstimatesSchema = z.object({
-  version_updated: z
-    .string()
-    .optional()
-    .describe('ISO 8601 UTC timestamp when USGS published this PAGER version.'),
+  version_updated: z.string().optional().describe('PAGER publication time, ISO 8601 UTC.'),
   alert_level: z
     .string()
     .optional()
-    .describe(
-      'Overall PAGER alert level published on this version — "green", "yellow", "orange", or "red". Absent when unpublished.',
-    ),
+    .describe('Overall alert for this PAGER version: green, yellow, orange, or red, if published.'),
   fatality: pagerEstimateSchema('deaths').describe('Estimated shaking-related fatalities.'),
   economic: pagerEstimateSchema('millions of USD').describe('Estimated economic losses.'),
   impact: z
     .array(z.string())
     .optional()
-    .describe('PAGER impact statements in published order; absent when none is published.'),
+    .describe('PAGER impact statements in source order, if published.'),
   exposure: z
     .object({
-      mmi: z
-        .array(z.number())
-        .describe('Modified Mercalli intensity of each column, in published order.'),
-      population: z
-        .array(z.number())
-        .describe('Estimated people exposed at each intensity, all areas combined.'),
+      mmi: z.array(z.number()).describe('Column Modified Mercalli intensities, in source order.'),
+      population: z.array(z.number()).describe('Estimated people exposed by intensity, all areas.'),
       countries: z
         .array(
           z
@@ -736,21 +808,19 @@ export const PagerEstimatesSchema = z.object({
               country_code: z
                 .string()
                 .describe(
-                  'Country or region code as PAGER publishes it. XF means California, EU means Central/Eastern United States, WU means Western United States, and UK marks areas assigned to no country. The United Kingdom is GB.',
+                  'PAGER area code. XF: California; EU: Central/Eastern US; WU: Western US; UK: unassigned; GB: United Kingdom.',
                 ),
               country_name: z
                 .string()
                 .optional()
-                .describe('Meaning of a PAGER-specific code. Present for XF, EU, WU, and UK.'),
+                .describe('PAGER-specific area name for XF, EU, WU, and UK.'),
               population: z
                 .array(z.number())
-                .describe('Estimated people exposed at each intensity in this country or region.'),
+                .describe('Estimated people exposed by intensity in this area.'),
             })
             .describe('One country or region row.'),
         )
-        .describe(
-          'Every country or region row in published order, all-zero rows included; empty when PAGER lists none.',
-        ),
+        .describe('All areas in source order, including all-zero rows; empty if none listed.'),
     })
     .describe('Estimated population exposed to each shaking intensity.'),
 });
@@ -758,16 +828,11 @@ export const PagerEstimatesSchema = z.object({
 /** One published PAGER version summary in the chronological version timeline. */
 export const PagerVersionSummarySchema = z
   .object({
-    version_updated: z
-      .string()
-      .optional()
-      .describe('ISO 8601 UTC timestamp when USGS published this PAGER version.'),
+    version_updated: z.string().optional().describe('PAGER publication time, ISO 8601 UTC.'),
     alert_level: z
       .string()
       .optional()
-      .describe(
-        'PAGER alert level published on this version — "pending", "green", "yellow", "orange", or "red". Absent when unpublished.',
-      ),
+      .describe('Version alert: pending, green, yellow, orange, or red, if published.'),
   })
   .describe('One PAGER version in chronological order.');
 
@@ -780,25 +845,22 @@ const DyfiPlaceSchema = z
     place: z
       .string()
       .describe('Formatted place label ("City, Region, Country" or "City, State ZIP").'),
-    cdi: z.number().describe('Community Decimal Intensity (0–12) for this place.'),
-    responses: z.number().describe('Number of DYFI felt reports from this place.'),
-    distance_km: z.number().describe('Hypocentral distance from the earthquake, in kilometers.'),
+    cdi: z.number().describe('Community Decimal Intensity (0–12).'),
+    responses: z.number().describe('DYFI felt-report count.'),
+    distance_km: z.number().describe('Hypocentral distance, km.'),
     latitude: z.number().describe('Place latitude in decimal degrees.'),
     longitude: z.number().describe('Place longitude in decimal degrees.'),
-    std_dev: z
-      .number()
-      .optional()
-      .describe('Standard deviation of the CDI estimate; absent when unpublished.'),
+    std_dev: z.number().optional().describe('CDI standard deviation, if published.'),
     suspect: z
       .literal(true)
       .optional()
-      .describe('True when USGS flagged the row as suspect; absent when not flagged.'),
+      .describe('True if USGS flagged this row; absent otherwise.'),
   })
   .describe('One DYFI intensity row.');
 
 /** Per-place DYFI intensities from `cdi_zip.txt`, sorted by CDI descending. */
 export const DyfiPlacesSchema = z.object({
-  place_count: z.number().describe('Total number of places in this table.'),
+  place_count: z.number().describe('Total places in this table.'),
   places: z.array(DyfiPlaceSchema).describe('Every place row, sorted by CDI descending.'),
 });
 
@@ -809,7 +871,7 @@ export const UnavailableIncludeSchema = z
     reason: z
       .enum(['not_published', 'fetch_failed'])
       .describe(
-        'not_published: the event has no product for it, or its product lacks the files the group reads. fetch_failed: the product exists but could not be fetched or parsed.',
+        'not_published: required data is unpublished. fetch_failed: published data could not be retrieved or parsed.',
       ),
   })
   .describe('One requested group that was not returned.');
@@ -818,6 +880,7 @@ type EventOrigin = z.infer<typeof EventOriginSchema>;
 type EventMagnitude = z.infer<typeof EventMagnitudeSchema>;
 type EventArrival = z.infer<typeof EventArrivalSchema>;
 type AftershockForecastOutput = z.infer<typeof AftershockForecastSchema>;
+type AftershockForecastRevisionOutput = z.infer<typeof AftershockForecastsSchema>[number];
 type PagerEstimatesOutput = z.infer<typeof PagerEstimatesSchema>;
 type PagerVersionSummaryOutput = z.infer<typeof PagerVersionSummarySchema>;
 type DyfiPlacesOutput = z.infer<typeof DyfiPlacesSchema>;
@@ -826,6 +889,7 @@ type UnavailableInclude = z.infer<typeof UnavailableIncludeSchema>;
 /** The include groups of an event lookup, as `format()` receives them. */
 interface EventIncludesOutput {
   aftershock_forecast?: AftershockForecastOutput | undefined;
+  aftershock_forecasts?: AftershockForecastRevisionOutput[] | undefined;
   arrivals?: EventArrival[] | undefined;
   dyfi_places?: DyfiPlacesOutput | undefined;
   magnitudes?: EventMagnitude[] | undefined;
@@ -930,6 +994,53 @@ const UNAVAILABLE_TEXT: Record<UnavailableInclude['reason'], string> = {
   fetch_failed: 'the product exists but could not be fetched or parsed',
 };
 
+function formatAftershockForecast(forecast: AftershockForecastOutput): string[] {
+  const lines = [
+    segments([
+      ['Advisory window', forecast.advisory_window],
+      ['Created', forecast.created],
+      ['Expires', forecast.expires],
+      ['Next update', forecast.next_update],
+    ]),
+  ];
+  if (forecast.model !== undefined) {
+    lines.push(
+      ...(needsJson(forecast.model)
+        ? jsonBlock({ model: forecast.model })
+        : [`Model: ${literalText(forecast.model)}`]),
+    );
+  }
+  if (forecast.observed !== undefined) {
+    lines.push('', '**Observed aftershocks**', '');
+    if (forecast.observed.length === 0) lines.push('_The forecast lists no observation rows._');
+    else {
+      lines.push(
+        '| Magnitude ≥ | Count |',
+        '|---|---|',
+        ...forecast.observed.map(({ magnitude, count }) => `| ${magnitude} | ${count} |`),
+      );
+    }
+  }
+  for (const window of forecast.windows) {
+    const above = window.above_mainshock;
+    lines.push(
+      '',
+      `**${literalText(window.label)}** (${literalText(window.start)} → ${literalText(window.end)})` +
+        (above
+          ? ` | Above mainshock (≥ M${above.magnitude}): probability ${above.probability}`
+          : ''),
+      '',
+      '| Magnitude ≥ | Probability | Median count | 95% count min | 95% count max |',
+      '|---|---|---|---|---|',
+      ...window.bins.map(
+        (bin) =>
+          `| ${[bin.magnitude, bin.probability, bin.count_median, bin.count_p95_min, bin.count_p95_max].map(cell).join(' | ')} |`,
+      ),
+    );
+  }
+  return lines;
+}
+
 /** Render the requested include groups as markdown lines — every entry, nothing summarized. */
 export function formatEventIncludes(result: EventIncludesOutput): string[] {
   const lines: string[] = [];
@@ -962,31 +1073,22 @@ export function formatEventIncludes(result: EventIncludesOutput): string[] {
 
   const forecast = result.aftershock_forecast;
   if (forecast) {
+    lines.push('', '### Aftershock forecast (USGS OAF)', ...formatAftershockForecast(forecast));
+  }
+
+  const forecastHistory = result.aftershock_forecasts;
+  if (forecastHistory) {
     lines.push(
       '',
-      '### Aftershock forecast (USGS OAF)',
-      segments([
-        ['Advisory window', forecast.advisory_window],
-        ['Created', forecast.created],
-        ['Expires', forecast.expires],
-        ['Next update', forecast.next_update],
-      ]),
+      `### Aftershock forecast history (${forecastHistory.length}, oldest timestamp first)`,
     );
-    for (const window of forecast.windows) {
-      const above = window.above_mainshock;
+    for (const revision of forecastHistory) {
       lines.push(
         '',
-        `**${literalText(window.label)}** (${literalText(window.start)} → ${literalText(window.end)})` +
-          (above
-            ? ` | Above mainshock (≥ M${above.magnitude}): probability ${above.probability}`
-            : ''),
-        '',
-        '| Magnitude ≥ | Probability | Median count | 95% count min | 95% count max |',
-        '|---|---|---|---|---|',
-        ...window.bins.map(
-          (bin) =>
-            `| ${[bin.magnitude, bin.probability, bin.count_median, bin.count_p95_min, bin.count_p95_max].map(cell).join(' | ')} |`,
-        ),
+        `**Version updated:** ${revision.version_updated ?? 'unknown'}`,
+        ...('reason' in revision
+          ? [`Reason: ${revision.reason}`]
+          : formatAftershockForecast(revision)),
       );
     }
   }

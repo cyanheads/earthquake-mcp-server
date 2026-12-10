@@ -27,11 +27,11 @@ import {
   readResponseText,
   withTimeoutExpansion,
 } from '../upstream-call.js';
+import { deletedEventError } from './deleted-event.js';
 import { parseEventId } from './event-id.js';
 import { loadEventIncludes, normalizeIncludeGroups } from './event-includes.js';
 import { projectMomentTensor } from './moment-tensor.js';
-import { productUpdateTimeIso } from './pager-estimates.js';
-import { maybe, num } from './product-fields.js';
+import { maybe, num, productUpdateTimeIso } from './product-fields.js';
 import { shakeMapMaxima } from './shakemap-maxima.js';
 import type {
   EarthquakeEvent,
@@ -39,6 +39,7 @@ import type {
   EarthquakeQueryParams,
   EventIncludeGroup,
   EventIncludes,
+  ForecastVersion,
   GroundFailureHazardEstimate,
   PagerVersion,
   UsgsCountResponse,
@@ -97,6 +98,11 @@ function epochMsToIso(ms: unknown): string {
   return new Date(ms).toISOString();
 }
 
+/** Keep published finite JSON measurements, including zero. */
+function measurement(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
 /**
  * Normalize a USGS GeoJSON feature to the shared EarthquakeEvent domain type. A record that
  * is not a readable feature, or lacks the ID USGS puts on every record, fails the response
@@ -121,6 +127,13 @@ function normalizeUsgsFeature(f: UsgsFeature): EarthquakeEvent {
   // among the others, not always first; every other entry is an ID USGS also
   // answers for this event.
   const associatedIds = p.ids?.split(',').filter((entry) => entry !== '' && entry !== f.id) ?? [];
+  const productTypes =
+    typeof p.types === 'string'
+      ? p.types
+          .split(',')
+          .map((name) => name.trim())
+          .filter(Boolean)
+      : undefined;
 
   return {
     id: f.id,
@@ -152,6 +165,11 @@ function normalizeUsgsFeature(f: UsgsFeature): EarthquakeEvent {
     ...(p.url ? { event_url: p.url } : {}),
     ...(p.detail ? { detail_url: p.detail } : {}),
     ...(associatedIds.length > 0 ? { associated_ids: associatedIds } : {}),
+    ...maybe('azimuthal_gap_deg', measurement(p.gap)),
+    ...maybe('num_stations_used', measurement(p.nst)),
+    ...maybe('minimum_distance_deg', measurement(p.dmin)),
+    ...maybe('standard_error_s', measurement(p.rms)),
+    ...(productTypes?.length ? { product_types: productTypes } : {}),
   };
 }
 
@@ -195,9 +213,26 @@ function numPair(value: string | undefined): [number, number] | undefined {
 }
 
 /** Keep a nonblank upstream string property; absent or blank yields undefined. */
-function nonBlank(value: string | undefined): string | undefined {
-  return value != null && value.trim().length > 0 ? value : undefined;
+function nonBlank(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim().length > 0 ? value : undefined;
 }
+
+const ProductProcessTimeSchema = z.iso.datetime({ offset: true });
+
+/** Convert the ShakeMap processing timestamp with its reported offset to UTC. */
+function productProcessTime(value: unknown): string | undefined {
+  const parsed = ProductProcessTimeSchema.safeParse(value);
+  return parsed.success ? productUpdateTimeIso(Date.parse(parsed.data)) : undefined;
+}
+
+/** Read a nonnegative integer product revision. */
+function productRevision(value: unknown): number | undefined {
+  if (typeof value !== 'string' || !/^\d+$/.test(value.trim())) return;
+  const revision = Number(value);
+  return Number.isSafeInteger(revision) ? revision : undefined;
+}
+
+const RuptureWarningSchema = z.stringbool({ truthy: ['true'], falsy: ['false'] });
 
 /** Project one ground-failure hazard's aggregate hazard and population estimates. */
 function projectGroundFailureHazard(
@@ -230,10 +265,12 @@ function projectDetail(
   const shakemap = products.shakemap?.[0] as UsgsProduct<UsgsShakeMapProperties> | undefined;
   const dyfi = products.dyfi?.[0] as UsgsProduct<UsgsDyfiProperties> | undefined;
   const fault = products['finite-fault']?.[0] as UsgsProduct<UsgsFiniteFaultProperties> | undefined;
-  const failureProps = products['ground-failure']?.[0]?.properties as
-    | UsgsGroundFailureProperties
+  const failure = products['ground-failure']?.[0] as
+    | UsgsProduct<UsgsGroundFailureProperties>
     | undefined;
-  const originProps = products.origin?.[0]?.properties as UsgsOriginProperties | undefined;
+  const origin = products.origin?.[0] as UsgsProduct<UsgsOriginProperties> | undefined;
+  const failureProps = failure?.properties;
+  const originProps = origin?.properties;
   const codeVersion = shakemap?.properties?.['shakemap-code-version'];
 
   return group({
@@ -242,6 +279,7 @@ function projectDetail(
       group({
         ...maybe('alert_level', pager?.properties?.alertlevel),
         ...maybe('version_updated', productUpdateTimeIso(pager?.updateTime)),
+        ...maybe('review_status', nonBlank(pager?.properties?.['review-status'])),
         ...maybe('report_url', contentUrl(pager, 'onepager.pdf')),
       }),
     ),
@@ -251,6 +289,14 @@ function projectDetail(
         ...maybe('max_mmi', num(shakemap?.properties?.maxmmi)),
         ...shakeMapMaxima(shakemap),
         ...maybe('code_version', codeVersion),
+        ...maybe('version_updated', productUpdateTimeIso(shakemap?.updateTime)),
+        ...maybe('version', productRevision(shakemap?.properties?.version)),
+        ...maybe(
+          'review_status',
+          nonBlank(shakemap?.properties?.['review-status']) ??
+            nonBlank(shakemap?.properties?.reviewstatus),
+        ),
+        ...maybe('process_time', productProcessTime(shakemap?.properties?.['process-timestamp'])),
         ...maybe(
           'intensity_map_url',
           contentUrl(shakemap, 'download/intensity.jpg', 'download/intensity.pdf'),
@@ -263,6 +309,7 @@ function projectDetail(
         ...maybe('responses', num(dyfi?.properties?.['num-responses'])),
         ...maybe('max_cdi', num(dyfi?.properties?.maxmmi)),
         ...maybe('map_url', contentUrl(dyfi, '_ciim.jpg', '_ciim.pdf')),
+        ...maybe('version_updated', productUpdateTimeIso(dyfi?.updateTime)),
       }),
     ),
     ...maybe('moment_tensor', group(projectMomentTensor(products))),
@@ -273,6 +320,12 @@ function projectDetail(
         ...maybe('landslide', projectGroundFailureHazard(failureProps, 'landslide')),
         ...maybe('liquefaction_alert', failureProps?.['liquefaction-alert']),
         ...maybe('liquefaction', projectGroundFailureHazard(failureProps, 'liquefaction')),
+        ...maybe('version_updated', productUpdateTimeIso(failure?.updateTime)),
+        ...maybe('shakemap_version', productRevision(failureProps?.['shakemap-version'])),
+        ...maybe(
+          'rupture_warning',
+          RuptureWarningSchema.safeParse(failureProps?.['rupture-warning']).data,
+        ),
       }),
     ),
     ...maybe(
@@ -284,6 +337,7 @@ function projectDetail(
         ...maybe('depth_error_km', num(originProps?.['vertical-error'])),
         ...maybe('depth_type', originProps?.['depth-type']),
         ...maybe('review_status', originProps?.['review-status']),
+        ...maybe('version_updated', productUpdateTimeIso(origin?.updateTime)),
       }),
     ),
     ...maybe(
@@ -292,6 +346,7 @@ function projectDetail(
         ...maybe('rupture_length_km', num(fault?.properties?.['model-length'])),
         ...maybe('rupture_width_km', num(fault?.properties?.['model-width'])),
         ...maybe('model_url', contentUrl(fault, 'FFM.geojson', 'basic_inversion.param')),
+        ...maybe('version_updated', productUpdateTimeIso(fault?.updateTime)),
       }),
     ),
   });
@@ -462,6 +517,7 @@ export class UsgsService {
     ctx: Context,
     include: readonly EventIncludeGroup[] = [],
     pagerVersion: PagerVersion = 'latest',
+    forecastVersion: ForecastVersion = 'latest',
   ): Promise<{ event: EarthquakeEvent; detail?: EarthquakeEventDetail } & EventIncludes> {
     eventId = eventId.trim();
     if (eventId.length === 0) {
@@ -479,22 +535,15 @@ export class UsgsService {
 
     const feature = await withRetry(
       async ({ signal, remainingMs }) => {
-        let response: Response;
-        try {
-          response = await fetchWithTimeout(url, Math.min(this.timeoutMs, remainingMs), reqCtx, {
+        const response = await fetchWithTimeout(
+          url,
+          Math.min(this.timeoutMs, remainingMs),
+          reqCtx,
+          {
             signal,
             headers: { Accept: 'application/json' },
-          });
-        } catch (err) {
-          if (err instanceof McpError && err.data?.status === 409) {
-            throw notFound('This earthquake event was deleted by USGS.', {
-              reason: 'event_deleted',
-              retryable: false,
-              eventId,
-            });
-          }
-          throw err;
-        }
+          },
+        );
 
         // fetchWithTimeout throws McpError(NotFound) for 404 before we reach here.
         // Non-404 non-2xx responses are also thrown by fetchWithTimeout.
@@ -534,10 +583,20 @@ export class UsgsService {
         baseDelayMs: 1000,
         signal: ctx.signal,
       },
-    );
+    ).catch(async (err: unknown) => {
+      if (!(err instanceof McpError) || err.data?.status !== 409) throw err;
+      // The deletion is final even if the remaining lookup budget expires during enrichment.
+      throw await deletedEventError(
+        url,
+        eventId,
+        ctx,
+        Math.min(this.timeoutMs, deadline - Date.now()),
+      );
+    });
 
     const products = feature.properties.products;
     const detail = projectDetail(products);
+    let superseded: ReturnType<UsgsService['fetchSupersededProducts']> | undefined;
     const includes =
       groups.length > 0
         ? await loadEventIncludes(
@@ -547,8 +606,10 @@ export class UsgsService {
             ctx,
             {
               pagerVersion,
+              forecastVersion,
+              deadline,
               fetchSupersededProducts: () =>
-                this.fetchSupersededProducts(feature.id, ctx, deadline),
+                (superseded ??= this.fetchSupersededProducts(feature.id, ctx, deadline)),
             },
           )
         : {};
@@ -561,7 +622,7 @@ export class UsgsService {
 
   /**
    * Fetch the `includesuperseded=true` event detail within what remains of the lookup's
-   * deadline so PAGER version selection can inspect superseded `losspager` entries.
+   * deadline so each requested product history can inspect superseded entries.
    */
   private async fetchSupersededProducts(
     canonicalId: string,

@@ -13,7 +13,7 @@ import { earthquakeFeedResource } from '@/mcp-server/resources/definitions/earth
 import { initUsgsService } from '@/services/usgs/usgs-service.js';
 import { fixture } from '../helpers/usgs-fetch-stub.js';
 
-type Event = { id: string; title?: string };
+type Event = { id: string; title?: string; magnitude_type?: string; event_type?: string };
 type Output = {
   count: number;
   events: Event[];
@@ -71,7 +71,7 @@ const feature = (index: number, emsc = false) => ({
   geometry: { type: 'Point', coordinates: [1, 2, 3] },
   properties: {
     mag: 2,
-    magType: 'ml',
+    magType: index === 100 ? null : 'ml',
     magtype: 'ml',
     place: '東京\\"\n'.repeat(10),
     flynn_region: '東京\\"\n'.repeat(10),
@@ -80,6 +80,10 @@ const feature = (index: number, emsc = false) => ({
     lastupdate: '2026-01-01T00:00:00Z',
     title: oversize ? 'x'.repeat(30000) : `Event ${index} 東京`,
     status: 'reviewed',
+    ...(!emsc && {
+      ...(index === 0 ? { type: 'quarry blast', gap: 37, nst: 89, dmin: 0, rms: 0.14 } : {}),
+      ...(index === 0 || index === 100 ? { types: ',dyfi,origin,phase-data,' } : {}),
+    }),
   },
 });
 function rpc(method: string, params: unknown = {}) {
@@ -480,12 +484,35 @@ describe('paging wire', () => {
     edited = false;
   });
   it('dispatches original and continuation resources with private caching and complete projection', async () => {
+    const feed = await tool('earthquake_get_feed', { limit: 140 });
+    const feedEvents = feed.result.structuredContent!.events;
+    expect(feedEvents[0]).toMatchObject({
+      id: 'event0',
+      magnitude_type: 'ml',
+      event_type: 'quarry blast',
+      azimuthal_gap_deg: 37,
+      num_stations_used: 89,
+      minimum_distance_deg: 0,
+      standard_error_s: 0.14,
+      product_types: ['dyfi', 'origin', 'phase-data'],
+    });
+    expect(JSON.stringify(feed.result.content)).toContain(
+      'Azimuthal gap: 37° | Stations used: 89 | Nearest station: 0° | RMS residual: 0.14 s',
+    );
+    expect(JSON.stringify(feed.result.content)).toContain(
+      '**USGS products:** dyfi, origin, phase-data',
+    );
     const first = await resource('earthquake://feed/all/day');
     expect(first.error).toBeUndefined();
     expect(first.result.cacheScope).not.toBe('public');
     let output = resourceData(first);
     expect(output).toMatchObject({ count: 100, totalCount: 140, truncated: true });
     const seen = output.events.map((e) => e.id);
+    expect(output.events[0]).toMatchObject({
+      id: 'event0',
+      magnitude_type: 'ml',
+      event_type: 'quarry blast',
+    });
     expect(output.events[0]).not.toHaveProperty('felt');
     const before = calls;
     let pages = 1;
@@ -498,6 +525,13 @@ describe('paging wire', () => {
     }
     expect(pages).toBe(2);
     expect(output).toMatchObject({ count: 40, truncated: false });
+    expect(output.events[0]).toMatchObject({ id: 'event100', magnitude_type: 'unknown' });
+    expect(output.events[0]).not.toHaveProperty('event_type');
+    expect(feedEvents[100]).toMatchObject({
+      id: 'event100',
+      magnitude_type: 'unknown',
+      product_types: ['dyfi', 'origin', 'phase-data'],
+    });
     expect(seen).toEqual(Array.from({ length: 140 }, (_, i) => `event${i}`));
     expect(calls).toBe(before);
     expect(output.next_uri).toBeUndefined();
@@ -521,6 +555,23 @@ describe('paging wire', () => {
         seen.push(...output.events.map((e) => e.id));
         counts.push(output.count);
         expect(output.queryEcho!.limit).toBe(50);
+        const first = output.events[0];
+        if (source === 'usgs' && offset === 1) {
+          expect(first).toMatchObject({
+            azimuthal_gap_deg: 37,
+            product_types: ['dyfi', 'origin', 'phase-data'],
+          });
+          expect(JSON.stringify(reply.result.content)).toContain('Nearest station: 0°');
+        }
+        if (source === 'usgs' && offset === 101) {
+          expect(first).toMatchObject({ product_types: ['dyfi', 'origin', 'phase-data'] });
+          expect(first).not.toHaveProperty('standard_error_s');
+        }
+        if (source === 'emsc') {
+          expect(first).not.toHaveProperty('azimuthal_gap_deg');
+          expect(first).not.toHaveProperty('product_types');
+          expect(JSON.stringify(reply.result.content)).not.toContain('**USGS products:**');
+        }
         if (output.nextOffset == null) break;
         expect(output.nextOffset).toBe(offset + output.count);
         offset = output.nextOffset;

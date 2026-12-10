@@ -29,6 +29,21 @@ export const pagerFiles = (eventId: string): ContentFiles => ({
   'json/comments.json': `${eventId}.pager.comments.json`,
 });
 
+/** Build one version entry for a captured OAF history. */
+export function oafRevision(
+  version: number,
+  metadata: { updateTime?: number | undefined; status?: string } = { updateTime: version },
+) {
+  return {
+    ...metadata,
+    contents: {
+      'forecast.json': {
+        url: `https://earthquake.usgs.gov/product/oaf/us6000u18k/us/${version}/forecast.json`,
+      },
+    },
+  };
+}
+
 /**
  * Stub `fetch` for one event. `products` maps a product type (`phase-data`, `oaf`,
  * `losspager`, `dyfi`) to one responder for every content file, or to responders per content
