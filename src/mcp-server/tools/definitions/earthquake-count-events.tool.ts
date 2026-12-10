@@ -12,6 +12,8 @@ import {
   filterQueryEcho,
   ignoredUsgsFilters,
   invertedRange,
+  reportDateRollovers,
+  resolveDateBounds,
 } from '@/mcp-server/tools/query-params.js';
 import {
   emscMagnitudeCaseNotice,
@@ -155,7 +157,7 @@ export const earthquakeCountEvents = tool('earthquake_count_events', {
       .string()
       .optional()
       .describe(
-        'On a count of zero, names supplied event_type, magnitude_type, or product_type values USGS does not list, with likely matches, or for EMSC suggests "mw" for "mww" or a lowercase magnitude_type spelling; on a nonzero USGS count, names any unlisted members of a comma-separated event_type. Absent when none applies.',
+        'Reports rolled time bounds. On a count of zero, names supplied event_type, magnitude_type, or product_type values USGS does not list, with likely matches, or for EMSC suggests "mw" for "mww" or a lowercase magnitude_type spelling. On a nonzero USGS count, names any unlisted members of a comma-separated event_type. Absent when none applies.',
       ),
   },
 
@@ -232,7 +234,8 @@ export const earthquakeCountEvents = tool('earthquake_count_events', {
   ],
 
   async handler(input, ctx) {
-    const rangeError = invertedRange(input);
+    const dates = resolveDateBounds(input);
+    const rangeError = invertedRange(input, dates);
     if (rangeError)
       throw ctx.fail('invalid_range', rangeError, { ...ctx.recoveryFor('invalid_range') });
     const latProvided = input.latitude != null;
@@ -283,7 +286,8 @@ export const earthquakeCountEvents = tool('earthquake_count_events', {
     });
 
     // Shared builder applies the documented 30-day start-time default server-side
-    const params: EarthquakeQueryParams = buildQueryParams(input);
+    const params: EarthquakeQueryParams = buildQueryParams(input, dates);
+    const rolloverNotices = reportDateRollovers(dates.rollovers, ctx);
     // The call's budget, armed before the count's own: the vocabulary lookup gets what remains.
     const deadline = Date.now() + CALL_DEADLINE_MS;
 
@@ -365,7 +369,7 @@ export const earthquakeCountEvents = tool('earthquake_count_events', {
     const ignoredFilters = ignoredUsgsFilters(input, input.source);
     if (ignoredFilters.length > 0) ctx.enrich({ ignoredFilters });
 
-    const notice =
+    const vocabularyNotice =
       result.count === 0
         ? input.source === 'usgs'
           ? await unlistedValueNotice(params, ctx, deadline)
@@ -373,6 +377,7 @@ export const earthquakeCountEvents = tool('earthquake_count_events', {
         : input.source === 'usgs'
           ? await unlistedEventTypeListNotice(params.eventType, ctx, deadline)
           : undefined;
+    const notice = [...rolloverNotices, vocabularyNotice].filter(Boolean).join(' ');
     if (notice) ctx.enrich.notice(notice);
 
     return {

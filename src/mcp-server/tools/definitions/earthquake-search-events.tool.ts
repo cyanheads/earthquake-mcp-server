@@ -14,6 +14,8 @@ import {
   filterQueryEcho,
   ignoredUsgsFilters,
   invertedRange,
+  reportDateRollovers,
+  resolveDateBounds,
 } from '@/mcp-server/tools/query-params.js';
 import {
   type EarthquakeEventOutput,
@@ -131,7 +133,7 @@ export const earthquakeSearchEvents = tool('earthquake_search_events', {
       .string()
       .optional()
       .describe(
-        'Guidance when limit was clamped to 1,000, when the page is empty, when a USGS comma-separated event_type includes unlisted members on a nonzero first page, or when more pages remain. On an empty first page, USGS may name unlisted type filters and EMSC may suggest "mw" for "mww" or a lowercase magnitude_type spelling. Absent when none applies.',
+        'Reports rolled time bounds, a limit clamped to 1,000, empty or continued pages, and unlisted members of a USGS comma-separated event_type on a nonzero first page. On an empty first page, USGS may name unlisted type filters and EMSC may suggest "mw" for "mww" or a lowercase magnitude_type spelling. Absent when none applies.',
       ),
     ignoredFilters: z
       .array(z.string().describe('Name of an input filter that was not applied.'))
@@ -270,7 +272,8 @@ export const earthquakeSearchEvents = tool('earthquake_search_events', {
   ],
 
   async handler(input, ctx) {
-    const rangeError = invertedRange(input);
+    const dates = resolveDateBounds(input);
+    const rangeError = invertedRange(input, dates);
     if (rangeError)
       throw ctx.fail('invalid_range', rangeError, { ...ctx.recoveryFor('invalid_range') });
     // Validate radius params — all three must be provided together
@@ -331,11 +334,12 @@ export const earthquakeSearchEvents = tool('earthquake_search_events', {
 
     // Shared builder applies the documented 30-day start-time default server-side
     const params: EarthquakeQueryParams = {
-      ...buildQueryParams(input),
+      ...buildQueryParams(input, dates),
       limit,
       ...(input.offset != null ? { offset: input.offset } : {}),
       orderBy: input.order_by,
     };
+    const rolloverNotices = reportDateRollovers(dates.rollovers, ctx);
     // The call's budget, armed before the search's own: the vocabulary lookup gets what remains.
     const deadline = Date.now() + CALL_DEADLINE_MS;
 
@@ -450,8 +454,10 @@ export const earthquakeSearchEvents = tool('earthquake_search_events', {
       ...(result.countUnavailable ? { countUnavailable: true } : {}),
       ...(truncated ? { truncated: true, nextOffset } : {}),
     });
-    // notice is last-wins, so the clamp, comma event_type, and paging sentences go out as one string.
-    const notice = [clampNotice, eventTypeNotice, pageNotice].filter(Boolean).join(' ');
+    // Notice is last-wins, so send all applicable messages together.
+    const notice = [...rolloverNotices, clampNotice, eventTypeNotice, pageNotice]
+      .filter(Boolean)
+      .join(' ');
     if (notice) ctx.enrich.notice(notice);
     return { count, source: input.source, events };
   },

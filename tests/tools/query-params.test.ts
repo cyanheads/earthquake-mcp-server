@@ -42,9 +42,24 @@ describe('invertedRange', () => {
       invertedRange({ start_time: '2025-1-1 00:00', end_time: '2025-01-01T00:00:00Z' }),
     ).toBeUndefined();
   });
-  it('leaves invalid calendar bounds on the upstream rejection path', () => {
-    for (const start_time of ['2025-02-30', '2025-13-45'])
-      expect(invertedRange({ start_time, end_time: '2025-01-01' })).toBeUndefined();
+  it('compares a supported rollover and leaves other calendar values to the upstream', () => {
+    const end_time = '2025-01-01';
+    expect(invertedRange({ start_time: '2025-13-45', end_time })).toBeUndefined();
+    expect(invertedRange({ start_time: '2025-02-30', end_time })).toBe(
+      'start_time (2025-02-30) is after end_time (2025-01-01).',
+    );
+    expect(
+      invertedRange({
+        start_time: '2024-02-29T24:01:00.00090+01:00',
+        end_time: '2024-02-29T23:01:00.0009Z',
+      }),
+    ).toBeUndefined();
+    expect(
+      invertedRange({
+        start_time: '2024-02-29T24:01:00.00091+01:00',
+        end_time: '2024-02-29T23:01:00.0009Z',
+      }),
+    ).toBeDefined();
   });
 });
 
@@ -76,6 +91,54 @@ describe('defaultStartTime', () => {
 });
 
 describe('buildQueryParams', () => {
+  it.each([
+    ['1900-02-29', '1900-03-01T00:00:00'],
+    ['2000-02-29', '2000-02-29T00:00:00'],
+    ['2024-02-30', '2024-03-01T00:00:00'],
+    ['2026-02-31T24:30', '2026-03-04T00:30'],
+    ['2026-12-31 24:00:00.0000001Z', '2027-01-01 00:00:00.0000001Z'],
+    ['0099-12-31T24:30', '0100-01-01T00:30'],
+  ])('uses the effective calendar date for %s', (bound, expected) => {
+    expect(buildQueryParams({ start_time: bound, end_time: bound })).toMatchObject({
+      startTime: expected,
+      endTime: expected,
+    });
+  });
+
+  it('anchors the default start to the rolled end instant', () => {
+    expect(buildQueryParams({ end_time: '2026-03-01T24:30+02:30' })).toMatchObject({
+      startTime: '2026-01-30T22:00:00.000Z',
+      endTime: '2026-03-02T00:30+02:30',
+    });
+  });
+
+  it.each(['2026-03-31T22:39:43.347522Z', '2026-03-31T24:39:43.347522+02:00'])(
+    'preserves sub-millisecond precision in the 30-day default for %s',
+    (end_time) => {
+      expect(buildQueryParams({ end_time }).startTime).toBe('2026-03-01T22:39:43.347522Z');
+    },
+  );
+
+  it.each([
+    '2026-00-31T24:30',
+    '2026-13-31T24:30',
+    '2026-02-00T24:30',
+    '2026-02-32T24:30',
+    '2026-02-30T25:30',
+    '2026-02-30T24:60',
+    '2026-02-30T24:30:60',
+    '2026-02-30T24:30:61',
+    '2026-02-30T24:30:00+24:00',
+    '2026-02-30T24:30:00+01:60',
+    '9999-12-31T24:30',
+  ])('keeps the existing upstream path for %s', (bound) => {
+    expect(buildQueryParams({ start_time: bound, end_time: bound })).toMatchObject({
+      startTime: bound,
+      endTime: bound,
+    });
+    expect(invertedRange({ start_time: bound, end_time: '2025-01-01' })).toBeUndefined();
+  });
+
   it('applies the 30-day default when start_time is omitted (issue #12)', () => {
     const params = buildQueryParams({ end_time: '2026-06-30', min_magnitude: 5 });
     expect(params.startTime).toBe(

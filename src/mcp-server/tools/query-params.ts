@@ -10,15 +10,13 @@
  * @module mcp-server/tools/query-params
  */
 
-import { z } from '@cyanheads/mcp-ts-core';
+import { type Context, z } from '@cyanheads/mcp-ts-core';
 import type { EarthquakeQueryParams } from '@/services/usgs/types.js';
 
 /**
- * Timestamp shapes carrying recoverable date intent. Deliberately shape-only, not
- * calendar-aware: a digit-shaped but impossible date (`2026-13-45`) passes here and is
- * rejected by the upstream, which names the offending parameter better than a local
- * calendar check could. Ambiguous (`03/05/2020`) and intentless (`last tuesday`, an empty
- * string) input has no accepting branch and fails before any network call.
+ * Timestamp shapes carrying recoverable date intent. The shape admits supported
+ * rollovers and lets the upstream handle other calendar values. Ambiguous
+ * (`03/05/2020`) and intentless (`last tuesday`, an empty string) input fails locally.
  */
 export const FDSN_TIMESTAMP_PATTERN =
   /^\d{4}(-\d{1,2}(-\d{1,2})?)?([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
@@ -48,6 +46,54 @@ export function normalizeFdsnTimestamp(value: string): string {
   return `${year}-${month}-${day}${parts?.[4] || 'T00:00:00'}`;
 }
 
+/** Roll a supported USGS-style date or hour overflow, keeping the written offset and precision. */
+function rollFdsnTimestamp(timestamp: string): string {
+  const parts = FDSN_TIMESTAMP_PATTERN.exec(timestamp);
+  if (!parts) return timestamp;
+  const month = Number(timestamp.slice(5, 7));
+  const day = Number(timestamp.slice(8, 10));
+  const hour = Number(timestamp.slice(11, 13));
+  const minute = Number(timestamp.slice(14, 16));
+  const second = Number(parts[4]?.slice(1, 3) ?? 0);
+  const zone = parts[6];
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 24 || minute > 59 || second > 59)
+    return timestamp;
+  if (zone && zone !== 'Z' && (Number(zone.slice(1, 3)) > 23 || Number(zone.slice(-2)) > 59))
+    return timestamp;
+
+  // Calendar arithmetic in UTC avoids local daylight-saving transitions and Date's 1900 offset for years 00–99.
+  const date = new Date(0);
+  date.setUTCFullYear(Number(timestamp.slice(0, 4)), month - 1, day + Number(hour === 24));
+  if (date.getUTCFullYear() > 9999) return timestamp;
+  const time = hour === 24 ? `${timestamp[10]}00${timestamp.slice(13)}` : timestamp.slice(10);
+  return `${date.toISOString().slice(0, 10)}${time}`;
+}
+
+type BoundField = 'start_time' | 'end_time';
+type DateRollover = { field: BoundField; supplied: string; forwarded: string };
+
+/** Resolve explicit date bounds once for range validation, forwarding, and rollover notices. */
+export function resolveDateBounds(input: EarthquakeFilterInput) {
+  const rollovers: DateRollover[] = [];
+  const resolve = (field: BoundField) => {
+    const supplied = input[field];
+    if (supplied == null) return;
+    const canonical = normalizeFdsnTimestamp(supplied);
+    const forwarded = rollFdsnTimestamp(canonical);
+    if (forwarded !== canonical) rollovers.push({ field, supplied, forwarded });
+    return forwarded;
+  };
+  return { startTime: resolve('start_time'), endTime: resolve('end_time'), rollovers };
+}
+
+/** Log each rolled bound and return its display text for composition with other notices. */
+export function reportDateRollovers(rollovers: readonly DateRollover[], ctx: Context): string[] {
+  return rollovers.map(({ field, supplied, forwarded }) => {
+    ctx.log.info('Rolled earthquake time bound', { field, supplied, forwarded });
+    return `Rolled ${field} from "${supplied}" to "${forwarded}".`;
+  });
+}
+
 /**
  * Filter validators shared by the earthquake_search_events and earthquake_count_events input schemas.
  * Each tool spreads this object into its own `z.object({ ...earthquakeFilterFields, ... })`
@@ -62,7 +108,7 @@ export const earthquakeFilterFields = {
     .describe(
       'Start of time range as ISO 8601 (e.g. "2026-01-01" or "2026-05-23T00:00:00"). ' +
         'A bare year expands to January 1st and an unpadded month or day is zero-padded, ' +
-        'with date-only values resolved to midnight (T00:00:00) on both sources. Explicit time and timezone suffixes are preserved. ' +
+        'with date-only values resolved to midnight (T00:00:00) on both sources. Supported day-of-month overflow and hour 24 roll forward with a notice. Timezone suffixes are preserved. ' +
         'Defaults to 30 days before end_time (or before the current time) if omitted — ' +
         'applied server-side so USGS and EMSC honor the same window.',
     ),
@@ -72,7 +118,7 @@ export const earthquakeFilterFields = {
     .optional()
     .describe(
       'End of time range as ISO 8601, in the same forms start_time accepts. ' +
-        'Date-only values mean midnight at the start of the named day, not the whole day. Defaults to current time if omitted.',
+        'Date-only values mean midnight at the start of the named day. Supported day-of-month overflow and hour 24 roll forward with a notice. Defaults to current time if omitted.',
     ),
   min_magnitude: z
     .number()
@@ -261,8 +307,11 @@ export function ignoredUsgsFilters(
   return USGS_ONLY_FILTERS.filter((name) => input[name] != null && input[name] !== '');
 }
 
-/** Return the strictly inverted explicit pair, leaving calendar-invalid times to the provider. */
-export function invertedRange(input: EarthquakeFilterInput): string | undefined {
+/** Return a strictly inverted pair after resolving supported calendar rollovers. */
+export function invertedRange(
+  input: EarthquakeFilterInput,
+  { startTime, endTime } = resolveDateBounds(input),
+): string | undefined {
   for (const [min, max] of [
     ['min_magnitude', 'max_magnitude'],
     ['min_depth_km', 'max_depth_km'],
@@ -270,9 +319,8 @@ export function invertedRange(input: EarthquakeFilterInput): string | undefined 
     if (input[min] != null && input[max] != null && input[min] > input[max])
       return `${min} (${input[min]}) is above ${max} (${input[max]}).`;
   }
-  if (input.start_time == null || input.end_time == null) return;
-  const instant = (value: string) => {
-    const normalized = normalizeFdsnTimestamp(value);
+  if (startTime == null || endTime == null) return;
+  const instant = (normalized: string) => {
     const date = normalized.slice(0, 10);
     const calendar = new Date(`${date}T00:00:00Z`);
     if (Number.isNaN(calendar.getTime()) || calendar.toISOString().slice(0, 10) !== date) return;
@@ -281,8 +329,8 @@ export function invertedRange(input: EarthquakeFilterInput): string | undefined 
     if (Number.isNaN(timeMs)) return;
     return { timeMs, fraction: parts?.[5]?.slice(1) ?? '' };
   };
-  const start = instant(input.start_time);
-  const end = instant(input.end_time);
+  const start = instant(startTime);
+  const end = instant(endTime);
   if (start == null || end == null) return;
   const precision = Math.max(start.fraction.length, end.fraction.length);
   if (
@@ -315,7 +363,12 @@ export function defaultStartTime(endTime?: string): string | undefined {
       : endTime;
   const anchor = utcEndTime != null ? new Date(utcEndTime) : new Date();
   if (Number.isNaN(anchor.getTime())) return;
-  return new Date(anchor.getTime() - DEFAULT_WINDOW_DAYS * DAY_MS).toISOString();
+  const startTime = new Date(anchor.getTime() - DEFAULT_WINDOW_DAYS * DAY_MS).toISOString();
+  const subMilliseconds = utcEndTime && FDSN_TIMESTAMP_PATTERN.exec(utcEndTime)?.[5]?.slice(4);
+  // Subtracting whole UTC days retains digits below Date's millisecond precision.
+  return subMilliseconds && /[1-9]/.test(subMilliseconds)
+    ? `${startTime.slice(0, -1)}${subMilliseconds}Z`
+    : startTime;
 }
 
 /**
@@ -324,10 +377,12 @@ export function defaultStartTime(endTime?: string): string | undefined {
  * forward verbatim, so a tool's queryEcho built from this result reports only what was
  * actually sent. Conditional spreads satisfy exactOptionalPropertyTypes.
  */
-export function buildQueryParams(input: EarthquakeFilterInput): EarthquakeQueryParams {
-  const endTime = input.end_time != null ? normalizeFdsnTimestamp(input.end_time) : undefined;
-  const startTime =
-    input.start_time != null ? normalizeFdsnTimestamp(input.start_time) : defaultStartTime(endTime);
+export function buildQueryParams(
+  input: EarthquakeFilterInput,
+  dates = resolveDateBounds(input),
+): EarthquakeQueryParams {
+  const { endTime } = dates;
+  const startTime = dates.startTime ?? defaultStartTime(endTime);
   return {
     ...(startTime != null ? { startTime } : {}),
     ...(endTime != null ? { endTime } : {}),
