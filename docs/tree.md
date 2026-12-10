@@ -1,6 +1,6 @@
 # earthquake-mcp-server - Directory Structure
 
-Generated on: 2026-12-05 18:55:53
+Generated on: 2026-12-10 10:13:50
 
 ```text
 earthquake-mcp-server/
@@ -170,6 +170,7 @@ earthquake-mcp-server/
 │   │   │   └── emsc-service.ts
 │   │   ├── usgs/
 │   │   │   ├── aftershock-forecast.ts
+│   │   │   ├── deleted-event.ts
 │   │   │   ├── dyfi-places.ts
 │   │   │   ├── event-id.ts
 │   │   │   ├── event-includes.ts

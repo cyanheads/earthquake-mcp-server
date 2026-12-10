@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.5.4](changelog/0.5.x/0.5.4.md) — 2026-12-10
+
+Compare USGS aftershock forecast revisions and see when the products behind an earthquake's details were updated.
+
 ## [0.5.3](changelog/0.5.x/0.5.3.md) — 2026-12-05
 
 Accept USGS event page URLs, add DYFI per-place intensities, ground-failure estimates, and PAGER version history, expand timeout retries, and sync mcp-ts-core 0.13.26.
