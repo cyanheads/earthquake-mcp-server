@@ -4,7 +4,7 @@ description: Gates and workflows for the earthquake_* tools (USGS ComCat and EMS
 license: Apache-2.0
 metadata:
   author: cyanheads
-  version: "1.3"
+  version: "1.4"
 ---
 
 ## Scope
@@ -40,16 +40,17 @@ Catalog records of past seismic events from two independent global catalogs, plu
 - **PAGER alert:** an *estimate* from modeled shaking and exposed population. The color is whichever is higher of the fatality alert and the economic-loss alert: green 0 deaths / under $1M, yellow 1–99 / $1M–$100M, orange 100–999 / $100M–$1B, red 1,000+ / $1B+. Add `include: ['pager']` to see which one drove it: both alert levels, the probability of each fatality and loss bracket (economic bounds in millions of USD), and the people exposed at each shaking intensity, by country or region. Read `country_name` for PAGER-specific codes `XF`, `EU`, `WU`, and `UK`; `UK` marks areas assigned to no country and `GB` is the United Kingdom. Report a bracket with its probability, never as a single figure; PAGER revises them as data arrive. Optional `pager_version` (always paired with `include: ['pager']`) selects `latest` (default, preferred version), `first` (earliest non-pending version's brackets and exposure, comparable against the latest `detail.losspager`), or `all` (full chronological timeline in `pager_versions` with no PAGER JSON downloads, including pre-2017 events); `first` and `all` fetch the larger `includesuperseded=true` event payload.
 - **ShakeMap intensity:** modeled. Peak acceleration `max_pga` is in g and peak velocity `max_pgv` is in cm/s.
 - **DYFI:** public reports. Summary totals appear in `detail.dyfi`; `include: ['dyfi_places']` returns per-place intensities (`place_count`, `places[]`, sorted by CDI descending) in one extra request. It is unpaged — widely felt events return hundreds to over 1,000 rows (e.g. `ci38457511` returns 1,476 rows, ~196 KB JSON).
-- **Ground failure:** `detail.ground_failure` carries `landslide` and `liquefaction` hazard/population estimates (`aggregate_hazard`, `hazard_alert`, `hazard_1std`, `population`, `population_alert`, `population_1std`) behind `landslide_alert` and `liquefaction_alert`, with no extra request. Zero-exposure green events emit `0` values with `*_1std` omitted.
+- **Ground failure:** Read `aggregate_hazard` and `hazard_1std` in km² of estimated area exposed to landslides or liquefaction. Read `population` and `population_1std` in people. Zero-exposure green events can publish zero without an uncertainty interval. Before comparing these estimates with PAGER or ShakeMap, compare the groups' `version_updated` timestamps and the ShakeMap revision used for ground failure.
 - **Tsunami:** a `tsunami` of 1 sends the reader to tsunami.gov; it is not a warning in itself.
 
 **Aftershock odds.** Call `earthquake_get_event` with the `aftershock_forecast` group. USGS publishes these for few events: fewer than 1 in 20 M5+ events carried one in the year to October 2026, and most of those were in the US and its Pacific territories.
-- **No forecast:** `not_published` means USGS issued none. Say so; don't present a rule of thumb as the USGS figure.
+- **No forecast:** `not_published` means no OAF product is available or the selected revision lacks a forecast file. Report the data as unavailable and keep any rule of thumb separate from USGS probabilities.
 - **Timing:** each window runs from its own `start` to `end`, fixed when USGS issued the forecast, not from your call, and each re-issue moves every window. Compare `end` to the current time before calling a window "the next day" or "the next week". `next_update` says when USGS plans a fresh forecast.
 - **Reporting:** give each probability with its window label and bin magnitude. `above_mainshock` is the chance of an event at least as large as the mainshock.
+- **Revisions:** Pair `forecast_version` with `include: ["aftershock_forecast"]`. Use `first` for the earliest published forecast and `all` to compare revisions. Read each forecast's `observed` counts and `model` alongside its probabilities. Two publications can share a forecast creation time. Use `version_updated` to distinguish them and disclose any `fetch_failed` row when comparing the sequence.
 
 **Does the solution hold up.** On `earthquake_get_event`:
-- **Preferred origin:** `detail.origin` carries azimuthal gap, station count, errors, and depth type for it.
+- **Preferred origin:** Screen USGS search or feed rows using station count, azimuthal gap, nearest-station distance, and residual. Open `detail.origin` for the errors and depth type of an individual solution. A missing measure leaves its quality unknown.
 - **Focal mechanism:** `detail.moment_tensor.nodal_planes_from` identifies the product supplying the planes, including standalone focal-mechanism products. Either nodal plane can be the fault.
 - **`origins`:** returns every origin product filed for the event, preferred first. `ci38457511` has five: `ci` (preferred), `us`, a second `us` row carrying the ISC-GEM solution, and solutions from the tsunami warning centers `pt` and `at`, both at 100 km with no depth type. Weigh the network solutions; a tsunami-center quick solution is not a disagreement about depth.
 - **`magnitudes`:** compares scales type by type.

@@ -8,7 +8,7 @@
 |:-----|:------------|:-----------|:------------|
 | `earthquake_get_feed` | Fetch a USGS real-time pre-computed feed by magnitude tier and time window. Fast, cached, low-latency. | `magnitude_tier` (all/1.0/2.5/4.5/significant), `time_window` (hour/day/week/month) | `readOnlyHint: true`, `openWorldHint: true` |
 | `earthquake_search_events` | Query earthquakes by time range, magnitude, depth, location radius, PAGER alert level, felt reports, or ShakeMap and DYFI intensity. Supports both USGS and EMSC sources. | `start_time`, `end_time`, `min_magnitude`, `latitude`+`longitude`+`radius_km`, `source`, `limit`, `order_by` | `readOnlyHint: true`, `openWorldHint: true` |
-| `earthquake_get_event` | Fetch one earthquake by USGS ID, USGS event page URL, or EMSC unid. USGS events add felt reports, ShakeMap intensity, PAGER alert and version timestamp, ground-failure estimates, and other product projections; `include` opts into alternative origins, magnitudes, phase arrivals, the aftershock forecast, PAGER loss estimates/version history (`pager_version`), and per-place DYFI intensities (`dyfi_places`). | `event_id`, `include`, `pager_version` | `readOnlyHint: true`, `openWorldHint: true` |
+| `earthquake_get_event` | Fetch one earthquake by USGS ID, USGS event page URL, or EMSC unid. USGS events add felt reports, ShakeMap intensity, PAGER alert and version timestamp, ground-failure estimates, and other product projections; `include` opts into alternative origins, magnitudes, phase arrivals, the aftershock forecast, PAGER loss estimates/version history (`pager_version`), and per-place DYFI intensities (`dyfi_places`). | `event_id`, `include`, `forecast_version`, `pager_version` | `readOnlyHint: true`, `openWorldHint: true` |
 | `earthquake_count_events` | Count earthquakes matching filters without fetching full records. Useful for "how many M5+ earthquakes happened in Japan this year?" queries. | same filters as `earthquake_search_events` minus `limit`/`offset`/`order_by` | `readOnlyHint: true`, `openWorldHint: true` |
 
 ### Resources
@@ -129,11 +129,11 @@ USGS uses `format=geojson`; EMSC uses `format=json` (`format=geojson` returns HT
 |:--|:-----|:--------|
 | 1 | USGS `GET /fdsnws/event/1/query?eventid={id}&format=geojson`, or EMSC `GET /fdsnws/event/1/query?eventid={unid}&format=json` | The event; on USGS, with `products` populated |
 | 2 | The preferred `phase-data` product's `quakeml.xml` | `magnitudes` and `arrivals`, when requested and the product exists |
-| 3 | The `oaf` product's `forecast.json` | `aftershock_forecast`, when requested and the product exists |
-| 4 | Optional `GET /fdsnws/event/1/query?eventid={canonicalId}&format=geojson&includesuperseded=true` (when `pager_version` is `"first"` or `"all"`), plus the selected `losspager` product's `json/alerts.json`, `json/exposures.json`, and (when listed) `json/comments.json` (omitted when `pager_version` is `"all"`) | `pager` (`latest` / `first`) or `pager_versions` (`all`) |
+| 3 | The selected `oaf` forecast file, or one per published revision for `forecast_version: "all"` | `aftershock_forecast` (`latest` / `first`) or `aftershock_forecasts` (`all`) |
+| 4 | Optional `GET /fdsnws/event/1/query?eventid={canonicalId}&format=geojson&includesuperseded=true` (shared when `forecast_version` or `pager_version` is `"first"` or `"all"`), plus the selected `losspager` product's `json/alerts.json`, `json/exposures.json`, and (when listed) `json/comments.json` (omitted when `pager_version` is `"all"`) | `pager` (`latest` / `first`) or `pager_versions` (`all`) |
 | 5 | The preferred `dyfi` product's `cdi_zip.txt` | `dyfi_places`, when requested and the product exists |
 
-Calls 2–5 are USGS-only and run concurrently after call 1, with PAGER JSON files concurrent with each other; `origins` reads call 1's `origin` products and costs nothing. With every group requested under default `pager_version: "latest"`, a lookup makes up to seven requests, six of them concurrent (`first` adds one `includesuperseded=true` request before the PAGER JSON downloads; `all` skips the PAGER JSON downloads). One 50-second deadline covers them all, retries included. EMSC answers an unknown or malformed unid with HTTP 204 and an empty body, which maps to `not_found`.
+Calls 2–5 run concurrently after the USGS event lookup. `origins` comes from the event itself. Requesting every group with both selectors at `latest` takes up to seven requests, six of them concurrent. Historical selections share one metadata request. PAGER `all` skips the loss and exposure downloads. Forecast `all` downloads at most four revisions concurrently and marks unreadable rows individually. The requests and retries share a 50-second deadline. EMSC returns HTTP 204 and an empty body for an unknown or malformed unid, which maps to `not_found`.
 
 ### `earthquake_count_events`
 
@@ -207,7 +207,7 @@ errors: [
 
 Search and count normalize date-only bounds to midnight at the start of the named day on both providers (`2026-10-10` → `2026-10-10T00:00:00`). Year/year-month expansion and date padding happen first. Explicit time and timezone suffixes remain unchanged. The 30-day default interprets offsetless FDSN times as UTC and honors explicit offsets; query echoes contain the exact forwarded bounds.
 
-Both tools reject strictly inverted magnitude, depth, and explicit time pairs before fetching, with `invalid_range`, both values, and recovery on both client surfaces. Time ordering compares normalized UTC instants. Equal/single bounds and calendar-invalid upstream errors retain their existing behavior.
+Both tools compare explicit time bounds after rolling supported day-of-month and hour-24 overflows. The query echo shows the forwarded values and the notice records the original values. Ordering uses UTC instants at the supplied fractional precision. Strictly inverted time, magnitude, or depth pairs fail before fetching with `invalid_range`, both values, and recovery on both client surfaces. Equal and single bounds remain valid. Other calendar-invalid forms retain their upstream error handling.
 
 Both tools accept `magnitude_type` (open string, sent as `magnitudetype`) on either source; EMSC matches `magnitude_type` case-sensitively (including lowercase `mb` and `mw` and historical uppercase `ML` and `MD`) and has no `mww` — it uses `mw` for moment magnitude. On an EMSC zero count or empty first search page, `emscMagnitudeCaseNotice` points `mww` (any case) to `"mw"` and suggests lowercase for other mixed- or uppercase values. `product_type` (open string, `producttype`) and `review_status` (`automatic`/`reviewed`, `reviewstatus`) are USGS-only. Blank values mean omitted. EMSC queries/counts omit unsupported values, name them in `ignoredFilters`, and echo only applied filters.
 
@@ -303,13 +303,10 @@ errors: [
 **Input schema:**
 ```ts
 {
-  event_id: z.string().trim().min(1)
-    // transformed via parseEventId() to extract <id> from accepted USGS event page URLs
-    .describe('USGS event ID (e.g. "hv74966427" or "us6000sznj"), USGS event page URL (https://earthquake.usgs.gov/earthquakes/eventpage/<id>, with optional tab path, query, or fragment), or EMSC event ID (e.g. "20190706_0000043"). Found in the "id" and "event_url" fields of earthquake_get_feed and earthquake_search_events results.'),
-  include: z.array(z.enum(['origins', 'magnitudes', 'arrivals', 'aftershock_forecast', 'pager', 'dyfi_places'])).optional()
-    .describe('Optional groups: origins (every contributed origin solution, no extra request), magnitudes and arrivals (one shared phase-data download; every arrival of the preferred origin, nearest first), aftershock_forecast (one extra request), pager (fatality and economic-loss brackets with probabilities, and people exposed at each intensity by country; two or three extra requests, or version history with pager_version), dyfi_places (per-place DYFI intensities from cdi_zip.txt sorted by CDI descending; one extra request, unpaged and sizable on widely felt events). Omit for the default response.'),
-  pager_version: z.enum(['latest', 'first', 'all']).optional()
-    .describe('Which PAGER version to read when "pager" is in include: "latest" (default, preferred version with no extra metadata request), "first" (earliest non-pending version via includesuperseded=true), or "all" (chronological version timeline returned in pager_versions with no loss-bracket downloads). Requires "pager" in include.'),
+  event_id: z.string().trim().min(1), // parseEventId accepts USGS IDs and event URLs, or EMSC unids
+  include: z.array(z.enum(['origins', 'magnitudes', 'arrivals', 'aftershock_forecast', 'pager', 'dyfi_places'])).optional(),
+  forecast_version: z.enum(['latest', 'first', 'all']).optional(), // requires aftershock_forecast in include
+  pager_version: z.enum(['latest', 'first', 'all']).optional(), // requires pager in include
 }
 ```
 
@@ -322,6 +319,7 @@ errors: [
   magnitudes: z.array(EventMagnitudeSchema).optional(), // event-level magnitudes from the preferred phase-data QuakeML, document order
   arrivals: z.array(EventArrivalSchema).optional(),     // the QuakeML's preferred origin's arrivals joined to their picks, nearest first
   aftershock_forecast: AftershockForecastSchema.optional(), // every `oaf` forecast.json window and magnitude bin, upstream order
+  aftershock_forecasts: AftershockForecastsSchema.optional(), // chronological revisions for forecast_version "all"
   pager: PagerEstimatesSchema.optional(), // selected PAGER version's metadata, both alerts with every bracket, impact statements, and every exposure row, upstream order; absent when pager_version is "all"
   pager_versions: PagerVersionsSchema.optional(), // chronological non-DELETE PAGER version timeline (oldest first), returned when include contains "pager" and pager_version is "all"
   dyfi_places: DyfiPlacesSchema.optional(), // per-place DYFI intensities from cdi_zip.txt ({ place_count, places[] }), stably sorted by CDI descending
@@ -342,6 +340,9 @@ ShakeMap exposes optional `code_version`. Known legacy maxima are normalized to 
 **Error contract:**
 ```ts
 errors: [
+  { reason: 'invalid_forecast_version', code: ValidationError, retryable: false,
+    when: 'forecast_version was provided without "aftershock_forecast" in include',
+    recovery: 'Include "aftershock_forecast" when setting forecast_version, or omit forecast_version.' },
   { reason: 'invalid_pager_version', code: ValidationError, retryable: false,
     when: 'pager_version was provided without "pager" in include',
     recovery: 'Include "pager" in the include array when setting pager_version, or omit pager_version.' },
@@ -410,6 +411,11 @@ Selected fields returned by feeds and search results; the complete schema is in 
   event_url: z.string().optional().describe('USGS event page URL for full human-readable detail. Present for USGS events only.'),
   detail_url: z.string().optional().describe('URL to fetch the full GeoJSON detail record. Present in USGS list responses.'),
   associated_ids: z.array(z.string()).optional().describe('Other network IDs USGS lists for this event, in upstream order; earthquake_get_event accepts them. Absent when USGS lists none, and for EMSC events.'),
+  azimuthal_gap_deg: z.number().optional(),
+  num_stations_used: z.number().optional(),
+  minimum_distance_deg: z.number().optional(),
+  standard_error_s: z.number().optional(),
+  product_types: z.array(z.string()).optional(),
 }
 ```
 
@@ -418,6 +424,10 @@ Selected fields returned by feeds and search results; the complete schema is in 
 ---
 
 ## Design Decisions
+
+**Product revisions are independent.** Detail groups carry the selected product's publication time. The tensor and the source of its nodal planes can be different products, so each has its own timestamp. ShakeMap's processing time and the forecast model's creation time also differ from publication. Ground-failure area and its interval are expressed in km². Ground failure records which ShakeMap revision it used when USGS publishes it.
+
+**Forecast history preserves missing revisions.** `forecast_version` requires the aftershock forecast include group. Historical forecast and PAGER selectors share a superseded-product lookup. The oldest-first forecast history downloads up to four versions concurrently within the event deadline. A failed revision stays in its position with its available publication timestamp. A successful forecast carries the model name and observed counts where published.
 
 **Why two tools for feeds vs. search?**
 USGS real-time feeds are pre-computed, CDN-served, and have better availability than the query API. The design exposes them as a distinct, lower-latency tool with no filter overhead. When an agent asks "any major earthquakes today?", `earthquake_get_feed` with `significant_day` is faster and more reliable than a `earthquake_search_events` with a 24h time window. The USGS docs explicitly recommend feeds for real-time display use cases.
@@ -441,7 +451,7 @@ These three metadata fields measure impact from different angles: significance i
 An `id` from an EMSC search must close the cross-checking loop `source=emsc` exists for, so the lookup accepts EMSC unids as well as USGS IDs. The two grammars are disjoint — USGS IDs begin with letters, and USGS answers an EMSC unid with 404 — so the ID's shape picks the catalog, with no `source` input. EMSC publishes no analysis products, so an EMSC event returns without `detail` or `include` groups. On USGS, `associated_ids` exposes the other network IDs merged into the event, so an alias that resolves to a different canonical `id` stays traceable.
 
 **`include` groups are opt-in on the tool only.**
-Phase arrivals, alternative origins, magnitude solutions, the aftershock forecast, PAGER estimates/version history, and per-place DYFI intensities belong to one event record, so they extend `earthquake_get_event` rather than adding tools. Five of the six groups cost product downloads (and `pager_version: "first"` / `"all"` add an `includesuperseded=true` metadata read), and most events lack some products or carry large unpaged tables (`arrivals`, `dyfi_places`), so nothing is fetched unless requested. The event resource takes no `include`: a URI addresses the event, and the extra requests stay where a caller asks for them.
+Phase arrivals, alternative origins, magnitude solutions, the aftershock forecast, PAGER estimates/version history, and per-place DYFI intensities belong to one event record, so they extend `earthquake_get_event` rather than adding tools. Five of the six groups cost product downloads (historical PAGER and forecast selections share one superseded-product read), and most events lack some products or carry large unpaged tables (`arrivals`, `dyfi_places`), so nothing is fetched unless requested. The event resource takes no `include`: a URI addresses the event, and the extra requests stay where a caller asks for them.
 
 **Resources are supplementary.**
 Feed and event resources are added for clients that support injectable context (e.g., Claude Desktop resource panel), but the tool surface is self-sufficient. A tool-only agent can do everything.
@@ -474,7 +484,7 @@ The server returns the USGS `tsunami` flag, with null for EMSC. Warning status m
 - Limit: 1–20,000 events per query
 - Default order: `time` (newest first)
 - Circle search requires all three of `latitude`, `longitude`, `maxradiuskm` (or `maxradius` in degrees)
-- `eventid` query returns a single Feature with a `products` block (DYFI, ShakeMap, losspager, moment-tensor, focal-mechanism, origin, phase-data, and `oaf` where published). Classify HTTP 404 as `not_found` and HTTP 409 as `event_deleted` from status, without parsing body text. An alias ID returns the canonical Feature; `properties.ids` lists every ID merged into it.
+- An `eventid` query returns one Feature and its available products. The canonical Feature lists aliases in `properties.ids`. A 404 returns `not_found`. A 409 establishes `event_deleted`; one `includedeleted=true` lookup within the remaining deadline can recover the deleted record's time, coordinates, and magnitude. Enrichment requires a matching ID or alias and deleted status. A failed enrichment preserves the deletion error.
 - Product content files are linked from `products.<type>[].contents.<file>.url`. The `include` groups read the preferred `phase-data` product's `quakeml.xml` (QuakeML: event magnitudes, origins, arrivals, picks), the `oaf` product's `forecast.json`, the selected `losspager` product's `json/alerts.json`, `json/exposures.json`, and `json/comments.json` (plus `includesuperseded=true` on the event query when `pager_version` is `"first"` or `"all"`), and the preferred `dyfi` product's `cdi_zip.txt`. Sampled PAGER products last updated from September 2017 on list those three under `json/`, and 2026 products also carry root-level copies; those last updated through February 2017 carry `pager.xml` and `exposure.xml` instead. Only URLs on the configured base URL's origin are requested.
 - Empty results: returns GeoJSON FeatureCollection with `count: 0` and `features: []` at HTTP 200 (not 404) by default; pass `nodata=404` to get HTTP 404 on empty results instead — do NOT set this, let the service layer detect `features.length === 0`
 - Error format: plain text `Error {code}: {reason}\n\n{detail}` for all client errors (4xx). Parse by HTTP status, not response body.

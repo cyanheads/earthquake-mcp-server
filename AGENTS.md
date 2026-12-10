@@ -48,7 +48,7 @@ Tailor suggestions to what's actually missing or stale — don't recite the full
 Use the existing definitions as the server-specific examples:
 
 - [earthquake-search-events.tool.ts](src/mcp-server/tools/definitions/earthquake-search-events.tool.ts) builds the shared FDSN query, calls the selected service, and enriches both client surfaces with the effective query, pagination, and ignored filters.
-- [earthquake-get-event.tool.ts](src/mcp-server/tools/definitions/earthquake-get-event.tool.ts) normalizes USGS event page URLs through [event-id.ts](src/services/usgs/event-id.ts), routes an EMSC unid (`^\d{8}_\d{7}$`) to EMSC and every other ID to USGS, and returns the normalized event, optional analysis products (including `detail.losspager.version_updated` and `detail.ground_failure` hazard/population estimates), and the opt-in `include` groups (`origins`, `magnitudes`, `arrivals`, `aftershock_forecast`, `pager` with optional `pager_version` returning `pager` or `pager_versions`, and `dyfi_places`; [event-includes.ts](src/services/usgs/event-includes.ts)); its formatter renders all of them.
+- [earthquake-get-event.tool.ts](src/mcp-server/tools/definitions/earthquake-get-event.tool.ts) normalizes USGS event page URLs through [event-id.ts](src/services/usgs/event-id.ts), routes an EMSC unid (`^\d{8}_\d{7}$`) to EMSC and every other ID to USGS, and returns the normalized event, optional analysis products (including `detail.losspager.version_updated` and `detail.ground_failure` hazard/population estimates), and the opt-in `include` groups (`origins`, `magnitudes`, `arrivals`, `aftershock_forecast` with optional `forecast_version` returning a single forecast or chronological `aftershock_forecasts`, `pager` with optional `pager_version` returning `pager` or `pager_versions`, and `dyfi_places`; [event-includes.ts](src/services/usgs/event-includes.ts)); its formatter renders all of them.
 - `detail.moment_tensor` can carry nodal planes from a standalone `focal-mechanism`. `nodal_planes_from` identifies the plane source, while scalar metadata comes from the preferred moment tensor.
 - [earthquake-event.resource.ts](src/mcp-server/resources/definitions/earthquake-event.resource.ts) decodes percent-encoded URIs, normalizes USGS event page URLs through [event-id.ts](src/services/usgs/event-id.ts), and exposes the same event and `detail` projection through a resource URI, without `include`.
 
@@ -144,7 +144,7 @@ src/
     usgs/
       usgs-service.ts                    # USGS feeds, queries, counts, event detail
       event-id.ts                        # USGS event page URL extraction and validation
-      event-includes.ts                  # Event include groups (origins, QuakeML, aftershock forecast, PAGER + version history, DYFI places)
+      event-includes.ts                  # Event include groups (origins, QuakeML, forecast and PAGER version histories, DYFI places)
       dyfi-places.ts                     # RFC 4180 CSV parser and projection for DYFI cdi_zip.txt
       types.ts                           # Shared seismic domain types
     emsc/
