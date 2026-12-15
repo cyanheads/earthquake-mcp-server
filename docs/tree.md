@@ -1,6 +1,6 @@
 # earthquake-mcp-server - Directory Structure
 
-Generated on: 2026-12-10 10:13:50
+Generated on: 2026-12-15 12:00:10
 
 ```text
 earthquake-mcp-server/
@@ -160,6 +160,7 @@ earthquake-mcp-server/
 │   │       │   ├── earthquake-get-event.tool.ts
 │   │       │   ├── earthquake-get-feed.tool.ts
 │   │       │   └── earthquake-search-events.tool.ts
+│   │       ├── fdsn-dates.ts
 │   │       ├── fdsn-error.ts
 │   │       ├── limit-clamp.ts
 │   │       ├── query-params.ts
@@ -285,6 +286,7 @@ earthquake-mcp-server/
 ├── server.json
 ├── tsconfig.build.json
 ├── tsconfig.json
+├── tsconfig.scripts.json
 └── vitest.config.ts
 ```
 
