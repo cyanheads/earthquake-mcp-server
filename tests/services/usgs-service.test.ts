@@ -1349,6 +1349,7 @@ describe('UsgsService — no filter is dropped by a truthy check (issues #29, #3
   it.each([
     ['startTime', 'starttime'],
     ['endTime', 'endtime'],
+    ['updatedAfter', 'updatedafter'],
     ['eventType', 'eventtype'],
   ])('sends an empty %s rather than silently dropping it', async (field, param) => {
     const fetchMock = vi.fn().mockResolvedValue(geojsonResponse([makeFeature('us1', 5)]));

@@ -344,6 +344,21 @@ function literalText(value: string | number): string {
   return escapeMarkdownInline(/[\r\0]/.test(value) ? JSON.stringify(value) : value);
 }
 
+/** GFM also autolinks bare URLs and email addresses after CommonMark escaping. */
+export function literalFilterText(value: string | number): string {
+  return literalText(value).replace(/@|:(?=\/\/)|(?<=www)\./gi, '\\$&');
+}
+
+/** Keep applied filters literal in the search and count Markdown trailers. */
+export function renderQueryEcho(
+  query?: Readonly<Record<string, string | number | undefined>>,
+): string {
+  const fields = Object.entries(query ?? {}).flatMap(([key, value]) =>
+    value === undefined ? [] : [`${key}=${literalFilterText(value)}`],
+  );
+  return `**Query echo:** ${fields.join(' · ')}`;
+}
+
 /** Headings and tables cannot contain a physical line break in one value. */
 function needsJson(value: string | number | undefined): boolean {
   return typeof value === 'string' && /[\r\n\0]/.test(value);
@@ -588,7 +603,7 @@ export function formatEvent(event: EarthquakeEventOutput): string[] {
   // as a single line rather than four.
   const impactParts: string[] = [];
   const notReported: string[] = [];
-  if (event.felt !== null) impactParts.push(`Felt by ${event.felt} (DYFI)`);
+  if (event.felt !== null) impactParts.push(`DYFI reports: ${event.felt}`);
   else notReported.push('DYFI felt reports');
   if (event.mmi !== null) impactParts.push(`ShakeMap MMI: ${event.mmi}`);
   else notReported.push('ShakeMap MMI');
@@ -706,6 +721,16 @@ export const AftershockForecastSchema = z.object({
     )
     .optional()
     .describe('Observation counts in source order.'),
+  region: z
+    .object({
+      latitude: z.number().describe('Center latitude in decimal degrees.'),
+      longitude: z.number().describe('Center longitude in decimal degrees.'),
+      radius_km: z.number().describe('Forecast radius in kilometers.'),
+    })
+    .optional()
+    .describe(
+      'Published circle for this revision, usable with earthquake_count_events or earthquake_search_events.',
+    ),
   next_update: z
     .string()
     .optional()
@@ -861,6 +886,11 @@ const DyfiPlaceSchema = z
 /** Per-place DYFI intensities from `cdi_zip.txt`, sorted by CDI descending. */
 export const DyfiPlacesSchema = z.object({
   place_count: z.number().describe('Total places in this table.'),
+  response_count: z
+    .number()
+    .int()
+    .nonnegative()
+    .describe('Sum of reports across all place rows. This can differ from detail.dyfi.responses.'),
   places: z.array(DyfiPlaceSchema).describe('Every place row, sorted by CDI descending.'),
 });
 
@@ -1010,6 +1040,10 @@ function formatAftershockForecast(forecast: AftershockForecastOutput): string[] 
         : [`Model: ${literalText(forecast.model)}`]),
     );
   }
+  if (forecast.region) {
+    const { latitude, longitude, radius_km } = forecast.region;
+    lines.push(`Region: ${latitude}°, ${longitude}° | Radius: ${radius_km} km`);
+  }
   if (forecast.observed !== undefined) {
     lines.push('', '**Observed aftershocks**', '');
     if (forecast.observed.length === 0) lines.push('_The forecast lists no observation rows._');
@@ -1156,7 +1190,10 @@ export function formatEventIncludes(result: EventIncludesOutput): string[] {
 
   const dyfiPlaces = result.dyfi_places;
   if (dyfiPlaces) {
-    lines.push('', `### DYFI intensities by place (${dyfiPlaces.place_count}, highest CDI first)`);
+    lines.push(
+      '',
+      `### DYFI intensities by place (places: ${dyfiPlaces.place_count}, reports: ${dyfiPlaces.response_count}, highest CDI first)`,
+    );
     if (dyfiPlaces.places.length === 0) {
       lines.push('_The DYFI file lists no place rows._');
     } else if (dyfiPlaces.places.some((row) => needsJson(row.place))) {

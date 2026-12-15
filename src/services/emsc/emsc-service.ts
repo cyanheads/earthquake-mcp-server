@@ -426,6 +426,7 @@ export class EmscService {
     // silently dropped, so a tool's queryEcho can never report a filter that was not sent.
     if (params.startTime != null) q.set('starttime', params.startTime);
     if (params.endTime != null) q.set('endtime', params.endTime);
+    if (params.updatedAfter != null) q.set('updatedafter', params.updatedAfter);
     if (params.minMagnitude != null) q.set('minmagnitude', String(params.minMagnitude));
     if (params.maxMagnitude != null) q.set('maxmagnitude', String(params.maxMagnitude));
     if (params.magnitudeType != null) q.set('magnitudetype', params.magnitudeType);

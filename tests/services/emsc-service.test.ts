@@ -686,6 +686,7 @@ describe('EmscService — no date filter is dropped by a truthy check (issue #29
   it.each([
     ['startTime', 'starttime'],
     ['endTime', 'endtime'],
+    ['updatedAfter', 'updatedafter'],
   ])('sends an empty %s rather than silently dropping it', async (field, param) => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse([makeFeature('20260601_0001', 4)]));
     vi.stubGlobal('fetch', fetchMock);

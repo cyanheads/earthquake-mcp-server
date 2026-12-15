@@ -304,6 +304,9 @@ describe('paging wire', () => {
         const beforeEmpty = calls;
         const empty = await tool('earthquake_search_events', { source });
         expect(empty.result.structuredContent).toMatchObject({ count: 0, totalCount: 0 });
+        expect(empty.result.structuredContent!.queryEcho).not.toHaveProperty('offset');
+        expect(empty.result.structuredContent!.notice).toContain('No events matched the query.');
+        expect(JSON.stringify(empty.result.content)).toContain('No events matched the query.');
         expect(JSON.stringify(empty.result.content)).toContain('0');
         expect(calls - beforeEmpty).toBe(1);
       } finally {
@@ -483,6 +486,48 @@ describe('paging wire', () => {
     );
     edited = false;
   });
+  it.each(['', '/page/bad'])(
+    'validates feed segments before cursor or fetch (%s)',
+    async (suffix) => {
+      const before = calls;
+      for (const window of ['day', 'decade']) {
+        const tier = await resource(`earthquake://feed/5.0/${window}${suffix}`);
+        expect(tier.error).toMatchObject({
+          code: -32007,
+          message: 'Unknown magnitude tier "5.0". Valid tiers: all, 1.0, 2.5, 4.5, significant.',
+          data: {
+            magnitude_tier: '5.0',
+            requestId: expect.any(String),
+            reason: 'invalid_magnitude_tier',
+            retryable: false,
+            recovery: { hint: 'Choose a magnitude tier from all, 1.0, 2.5, 4.5, significant.' },
+          },
+        });
+      }
+      const window = await resource(`earthquake://feed/all/decade${suffix}`);
+      expect(window.error).toMatchObject({
+        code: -32007,
+        message: 'Unknown time window "decade". Valid windows: hour, day, week, month.',
+        data: {
+          time_window: 'decade',
+          requestId: expect.any(String),
+          reason: 'invalid_time_window',
+          retryable: false,
+          recovery: { hint: 'Choose a time window from hour, day, week, month.' },
+        },
+      });
+      expect(calls).toBe(before);
+    },
+  );
+  it('validates feed cursors after valid segments', async () => {
+    const before = calls;
+    const reply = await resource('earthquake://feed/all/day/page/bad');
+    expect(reply.error).toMatchObject({
+      code: -32007,
+      data: { reason: 'invalid_cursor', retryable: false, recovery: { hint: expect.any(String) } },
+    });
+    expect(calls).toBe(before);
+  });
   it('dispatches original and continuation resources with private caching and complete projection', async () => {
     const feed = await tool('earthquake_get_feed', { limit: 140 });
     const feedEvents = feed.result.structuredContent!.events;
@@ -554,7 +599,8 @@ describe('paging wire', () => {
         const output = reply.result.structuredContent!;
         seen.push(...output.events.map((e) => e.id));
         counts.push(output.count);
-        expect(output.queryEcho!.limit).toBe(50);
+        expect(output.queryEcho).toMatchObject({ limit: 50, offset });
+        expect(JSON.stringify(reply.result.content)).toContain(`limit=50 · offset=${offset}`);
         const first = output.events[0];
         if (source === 'usgs' && offset === 1) {
           expect(first).toMatchObject({
@@ -597,9 +643,19 @@ describe('paging wire', () => {
       expect(requests.find((r) => r.pathname.endsWith('/query'))?.searchParams.get('limit')).toBe(
         '1000',
       );
-      const past = await tool('earthquake_search_events', { source, offset: 200, limit: 20000 });
-      expect(past.result.structuredContent).toMatchObject({ count: 0 });
-      expect(JSON.stringify(past.result.content)).toContain('last one');
+      const beforePast = calls;
+      const past = await tool('earthquake_search_events', { source, offset: 350, limit: 20000 });
+      expect(calls - beforePast).toBe(1);
+      const notice =
+        'Requested limit 20000; applied limit 1000, the per-call cap. No events at offset 350. Lower offset, or omit it for the first page.';
+      expect(past.result.structuredContent).toMatchObject({ count: 0, notice });
+      for (const key of ['totalCount', 'truncated', 'nextOffset', 'countUnavailable']) {
+        expect(past.result.structuredContent).not.toHaveProperty(key);
+      }
+      const text = JSON.stringify(past.result.content);
+      expect(text).toContain('No events on this page.');
+      expect(text).toContain(notice);
+      expect(text).not.toMatch(/No events matched|previous page/);
     },
   );
   it('completes modern HTTP envelopes and emits private resource cache hints', async () => {

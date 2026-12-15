@@ -108,14 +108,16 @@ describe('aftershock forecast version selection', () => {
       { magnitude: 3, count: 15 },
       { magnitude: 5, count: 0 },
     ];
-    forecast.model = { name: 'Forecast *model*' };
+    forecast.model.name = 'Forecast *model*';
     const { urls } = stubUsgsEvent(
       eventId,
       {
         oaf: (url) => {
           if (url.pathname.includes('/4000/')) return new Response('malformed');
           if (url.pathname.includes('/5000/')) return new Response('missing', { status: 404 });
-          return Response.json({ ...forecast, creationTime: 1000 });
+          const model = structuredClone(forecast.model);
+          if (url.pathname.includes('/2000/')) model.parameters.regionCenterLat = 7.5;
+          return Response.json({ ...forecast, model, creationTime: 1000 });
         },
       },
       undefined,
@@ -149,11 +151,19 @@ describe('aftershock forecast version selection', () => {
     };
     expect(structured).toMatchObject({
       aftershock_forecasts: [
-        { version_updated: '1970-01-01T00:00:02.000Z', ...success },
+        {
+          version_updated: '1970-01-01T00:00:02.000Z',
+          ...success,
+          region: { latitude: 7.5, longitude: -80.7496, radius_km: 381.6 },
+        },
         { version_updated: '1970-01-01T00:00:03.000Z', reason: 'fetch_failed' },
         { version_updated: '1970-01-01T00:00:04.000Z', reason: 'fetch_failed' },
         { version_updated: '1970-01-01T00:00:05.000Z', reason: 'fetch_failed' },
-        { version_updated: '1970-01-01T00:00:06.000Z', ...success },
+        {
+          version_updated: '1970-01-01T00:00:06.000Z',
+          ...success,
+          region: { latitude: 7.5532, longitude: -80.7496, radius_km: 381.6 },
+        },
         { reason: 'fetch_failed' },
       ],
       pager_versions: [{ version_updated: '2026-11-03T16:39:48.986Z' }],
@@ -161,8 +171,15 @@ describe('aftershock forecast version selection', () => {
     expect(structured).not.toHaveProperty('aftershock_forecast');
     expect(structured).not.toHaveProperty('unavailable_includes');
     const rows = (structured as { aftershock_forecasts: object[] }).aftershock_forecasts;
-    for (const index of [1, 2, 3, 5]) expect(rows[index]).not.toHaveProperty('created');
+    for (const index of [1, 2, 3, 5]) {
+      expect(rows[index]).not.toHaveProperty('created');
+      expect(rows[index]).not.toHaveProperty('region');
+    }
     const text = (result.content as { text: string }[])[0]?.text ?? '';
+    expect(text.match(/^Region: .+$/gm)).toEqual([
+      'Region: 7.5°, -80.7496° | Radius: 381.6 km',
+      'Region: 7.5532°, -80.7496° | Radius: 381.6 km',
+    ]);
     expect(text.match(/Reason: fetch_failed/g)).toHaveLength(4);
     expect(text).toContain('**Version updated:** unknown');
     expect(text).toContain('1970-01-01T00:00:03.000Z');
@@ -194,16 +211,43 @@ describe('aftershock forecast version selection', () => {
       forecast_version,
     });
     expect(result.structuredContent).toMatchObject({
-      aftershock_forecast: { created: '2026-10-26T15:54:39.480Z' },
+      aftershock_forecast: {
+        created: '2026-10-26T15:54:39.480Z',
+        region: { latitude: 7.5532, longitude: -80.7496, radius_km: 381.6 },
+      },
     });
     expect(result.structuredContent).not.toHaveProperty('aftershock_forecasts');
     expect(JSON.stringify(result.content)).toContain('### Aftershock forecast (USGS OAF)');
+    expect(JSON.stringify(result.content)).toContain(
+      'Region: 7.5532°, -80.7496° | Radius: 381.6 km',
+    );
     expect(urls.filter((url) => url.includes('includesuperseded=true'))).toHaveLength(
       forecast_version === 'first' ? 1 : 0,
     );
     expect(urls.filter((url) => url.includes('/product/oaf/'))).toEqual([
       `https://earthquake.usgs.gov/product/oaf/${eventId}/us/${forecast_version === 'first' ? 2000 : 1793030666272}/forecast.json`,
     ]);
+  });
+
+  it('keeps a forecast with an unrepresentable radius and omits only its region', async () => {
+    const raw = fixture(`${eventId}.forecast.json`).replace(
+      /"regionRadius":\s*381\.6/,
+      '"regionRadius":1e999',
+    );
+    expect(JSON.parse(raw).model.parameters.regionRadius).toBe(Infinity);
+    const { urls } = stubUsgsEvent(eventId, { oaf: () => new Response(raw) });
+    const result = await runToolContract(earthquakeGetEvent, {
+      event_id: eventId,
+      include: ['aftershock_forecast'],
+    });
+    expect(urls).toHaveLength(2);
+    expect(result.structuredContent).toHaveProperty(
+      'aftershock_forecast.advisory_window',
+      '1 Month',
+    );
+    expect(result.structuredContent).not.toHaveProperty('aftershock_forecast.region');
+    expect(result.structuredContent).not.toHaveProperty('unavailable_includes');
+    expect(JSON.stringify(result.content)).not.toContain('Region:');
   });
 
   it.each([
@@ -290,6 +334,8 @@ describe('literal event text on the wire', () => {
         : { events: [{ title, place, event_url: url }] },
     );
     const html = marked.parse(markdown(result), { async: false, gfm: false });
+    expect(html).toContain('DYFI reports: 2005');
+    expect(html).not.toContain('Felt by');
     expect(html).toContain(`<h2>${title}</h2>`);
     expect(html).toContain(place);
     expect(html).toContain('href="https://example.test/a_(b)?q=%2A&amp;x=2"');
@@ -636,7 +682,7 @@ describe('earthquake_get_event — default response (characterization)', () => {
       **Provenance:** Status: reviewed | Agency: us
       **PAGER Alert:** ORANGE
       **Tsunami flag:** 0
-      **Impact:** Felt by 2005 (DYFI) | ShakeMap MMI: 7.936 | CDI: 7.9 | Significance: 1790
+      **Impact:** DYFI reports: 2005 | ShakeMap MMI: 7.936 | CDI: 7.9 | Significance: 1790
       **USGS page:** [https://earthquake.usgs.gov/earthquakes/eventpage/us6000u18k](<https://earthquake.usgs.gov/earthquakes/eventpage/us6000u18k>)
 
       ### Analysis products
@@ -666,6 +712,50 @@ describe('earthquake_get_event — include on the wire', () => {
     expect(JSON.stringify(empty)).toBe(JSON.stringify(omitted));
   });
 
+  it('renders each origin’s event ID without substituting a product code', async () => {
+    const detail = {
+      type: 'Feature',
+      id: 'ok2026htgn',
+      geometry: { type: 'Point', coordinates: [-97, 35, 4] },
+      properties: {
+        time: 1000,
+        updated: 2000,
+        ids: ',us6000srrj,ok2026htgn,',
+        products: {
+          origin: [
+            {
+              source: 'ok',
+              code: 'ogs2026htgn',
+              properties: { eventsource: 'ok', eventsourcecode: '2026htgn' },
+            },
+            {
+              source: 'us',
+              code: 'us6000srrj',
+              properties: { eventsource: 'us', eventsourcecode: '6000srrj' },
+            },
+            { source: 'pt', code: 'productOnly', properties: { depth: '100' } },
+          ],
+        },
+      },
+    };
+    const { urls } = stubUsgsEvent('ok2026htgn', {}, () => Response.json(detail));
+    const result = await runToolContract(earthquakeGetEvent, {
+      event_id: 'ok2026htgn',
+      include: ['origins'],
+    });
+    expect(urls).toHaveLength(1);
+    expect(result.structuredContent).toHaveProperty('origins', [
+      { source: 'ok', event_id: 'ok2026htgn', is_preferred: true },
+      { source: 'us', event_id: 'us6000srrj', is_preferred: false },
+      { source: 'pt', depth_km: 100, is_preferred: false },
+    ]);
+    const text = JSON.stringify(result.content);
+    expect(text).toContain('**ok2026htgn** (source ok, preferred)');
+    expect(text).toContain('**us6000srrj** (source us)');
+    expect(text).toContain('**origin** (source pt)');
+    expect(text).not.toMatch(/ogs2026htgn|productOnly/);
+  });
+
   it('carries every requested group on both surfaces', async () => {
     const { urls } = stubUsgsEvent('ci38457511', {
       'phase-data': 'ci38457511.phase-data.xml',
@@ -693,6 +783,7 @@ describe('earthquake_get_event — include on the wire', () => {
       'aftershock_forecast',
     ]);
     expect(structured.origins).toHaveLength(5);
+    expect(structured.origins[4]).toMatchObject({ source: 'us', event_id: 'iscgem616203758' });
     expect(structured.magnitudes.map((m) => m.type)).toEqual(['Mh', 'Ml', 'Mw', 'Mlr', 'Me']);
     expect(structured.arrivals).toHaveLength(3);
     expect(structured.aftershock_forecast.windows).toHaveLength(4);
@@ -1270,6 +1361,27 @@ describe('earthquake_get_event — USGS event page URLs on the wire (issue #83)'
 });
 
 describe('earthquake_get_event — dyfi_places and pager_version on the wire (issues #84, #86)', () => {
+  it('keeps suspect reports in the place table when both summary counts are absent', async () => {
+    const detail = JSON.parse(fixture('us6000u18k.detail.json'));
+    delete detail.properties.felt;
+    delete detail.properties.products.dyfi[0].properties['num-responses'];
+    stubUsgsEvent(
+      'us6000u18k',
+      { dyfi: () => new Response('"00926",5.5,3,20,18.3,-66.0,1,,"San Juan","PR"') },
+      () => Response.json(detail),
+    );
+    const result = await runToolContract(earthquakeGetEvent, {
+      event_id: 'us6000u18k',
+      include: ['dyfi_places'],
+    });
+    expect(result.structuredContent).toMatchObject({
+      event: { felt: null },
+      dyfi_places: { response_count: 3, places: [{ responses: 3, suspect: true }] },
+    });
+    expect(result.structuredContent).not.toHaveProperty('detail.dyfi.responses');
+    expect(JSON.stringify(result.content)).toContain('Not reported: DYFI felt reports');
+  });
+
   it('returns dyfi_places on both surfaces for us6000u18k and preserves jsonBlock fallback on newlines', async () => {
     const { urls } = stubUsgsEvent('us6000u18k', {
       dyfi: { 'cdi_zip.txt': 'us6000u18k.cdi_zip.txt' },
@@ -1283,6 +1395,7 @@ describe('earthquake_get_event — dyfi_places and pager_version on the wire (is
     expect(result.structuredContent).toMatchObject({
       dyfi_places: {
         place_count: 7,
+        response_count: 17,
         places: [
           { place: 'Macaracas, Los Santos, Panama', cdi: 7.9, responses: 1, distance_km: 29 },
           { place: 'Atencingo, Puebla, Mexico', cdi: 7.9 },
@@ -1295,7 +1408,9 @@ describe('earthquake_get_event — dyfi_places and pager_version on the wire (is
       },
     });
     const md = (result.content as { text: string }[])[0]!.text;
-    expect(md).toContain('### DYFI intensities by place (7, highest CDI first)');
+    expect(md).toContain(
+      '### DYFI intensities by place (places: 7, reports: 17, highest CDI first)',
+    );
     expect(md).toContain(
       '| Macaracas, Los Santos, Panama | 7.9 | 1 | 29 | 7.73 | -80.54 | 0.33 |  |',
     );
@@ -1315,6 +1430,7 @@ describe('earthquake_get_event — dyfi_places and pager_version on the wire (is
       include: ['dyfi_places'],
     });
     expect(multiline.isError).not.toBe(true);
+    expect(multiline.structuredContent).toHaveProperty('dyfi_places.response_count', 1);
     const blocks = marked
       .lexer((multiline.content as { text: string }[])[0]!.text)
       .filter((token): token is Tokens.Code => token.type === 'code');

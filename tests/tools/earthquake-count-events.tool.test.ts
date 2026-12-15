@@ -448,12 +448,12 @@ describe('earthquakeCountEvents — upstream 4xx reason reaches the caller (issu
 
   const usgsBody = `Error 400: Bad Request
 
-Bad starttime value "2026-13-45". Valid values are ISO-8601 timestamps.
+Bad starttime value "2026-01-01T00:00:00+25:00". Valid values are ISO-8601 timestamps.
 
 Usage details are available from https://earthquake.usgs.gov/fdsnws/event/1
 
 Request:
-/fdsnws/event/1/count?format=geojson&amp;starttime=2026-13-45
+/fdsnws/event/1/count?format=geojson&amp;starttime=2026-01-01T00:00:00+25:00
 
 Service version:
 2.7.0
@@ -462,7 +462,7 @@ Service version:
   const emscBody = `Error 400: Request was not properly specified: start or starttime used a bad format
 
 Request:
-http://ws2/count?format=json&start=2026-13-45
+http://ws2/count?format=json&start=2026-01-01T00:00:00+25:00
 
 Service version: v 2.2
 `;
@@ -482,12 +482,12 @@ Service version: v 2.2
     mockUsgsCount.mockRejectedValue(upstreamError(400, usgsBody));
 
     const ctx = createMockContext({ errors: earthquakeCountEvents.errors });
-    const input = earthquakeCountEvents.input.parse({ start_time: '2026-13-45' });
+    const input = earthquakeCountEvents.input.parse({ start_time: '2026-01-01T00:00:00+25:00' });
     const err = (await Promise.resolve(earthquakeCountEvents.handler(input, ctx)).catch(
       (e) => e,
     )) as McpError;
 
-    expect(err.message).toContain('Bad starttime value "2026-13-45"');
+    expect(err.message).toContain('Bad starttime value "2026-01-01T00:00:00+25:00"');
     expect(err.message).toContain('USGS');
     expect(err.message).not.toContain('Usage details');
     expect(err.message).not.toContain('Service version');
@@ -497,7 +497,7 @@ Service version: v 2.2
     mockUsgsCount.mockRejectedValue(upstreamError(400, usgsBody));
 
     const ctx = createMockContext({ errors: earthquakeCountEvents.errors });
-    const input = earthquakeCountEvents.input.parse({ start_time: '2026-13-45' });
+    const input = earthquakeCountEvents.input.parse({ start_time: '2026-01-01T00:00:00+25:00' });
 
     await expect(earthquakeCountEvents.handler(input, ctx)).rejects.toMatchObject({
       code: JsonRpcErrorCode.InvalidParams,
@@ -513,7 +513,10 @@ Service version: v 2.2
     mockEmscCount.mockRejectedValue(upstreamError(400, emscBody));
 
     const ctx = createMockContext({ errors: earthquakeCountEvents.errors });
-    const input = earthquakeCountEvents.input.parse({ source: 'emsc', start_time: '2026-13-45' });
+    const input = earthquakeCountEvents.input.parse({
+      source: 'emsc',
+      start_time: '2026-01-01T00:00:00+25:00',
+    });
     const err = (await Promise.resolve(earthquakeCountEvents.handler(input, ctx)).catch(
       (e) => e,
     )) as McpError;

@@ -692,6 +692,7 @@ describe('earthquakeGetEvent — include rendering', () => {
       ],
       dyfi_places: {
         place_count: 1,
+        response_count: 1,
         places: [
           {
             place: 'Macaracas, Los Santos, Panama',
@@ -708,7 +709,9 @@ describe('earthquakeGetEvent — include rendering', () => {
     expect(output).toContain('Alert level: orange | Version updated: 2026-08-10T13:23:23.447Z');
     expect(output).toContain('### PAGER version history (2, oldest first)');
     expect(output).toContain('| 2026-08-10T12:57:44.943Z | pending |');
-    expect(output).toContain('### DYFI intensities by place (1, highest CDI first)');
+    expect(output).toContain(
+      '### DYFI intensities by place (places: 1, reports: 1, highest CDI first)',
+    );
     expect(output).toContain(
       '| Macaracas, Los Santos, Panama | 7.9 | 1 | 29 | 7.73 | -80.54 | 0.33 |  |',
     );
@@ -716,8 +719,11 @@ describe('earthquakeGetEvent — include rendering', () => {
     const empty = text({
       event: sampleEvent,
       pager_versions: [],
-      dyfi_places: { place_count: 0, places: [] },
+      dyfi_places: { place_count: 0, response_count: 0, places: [] },
     });
+    expect(empty).toContain(
+      '### DYFI intensities by place (places: 0, reports: 0, highest CDI first)',
+    );
     expect(empty).toContain('_No PAGER versions are listed._');
     expect(empty).toContain('_The DYFI file lists no place rows._');
   });

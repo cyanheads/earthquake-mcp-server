@@ -90,7 +90,7 @@ export interface UsgsFeatureProperties {
  * Every value inside `properties` arrives as a string, including the numeric ones.
  */
 export interface UsgsProduct<TProperties = Record<string, string | undefined>> {
-  /** Product code — for an `origin` product, the contributing network's event ID. */
+  /** Product code. An origin's event ID can differ from this code. */
   code?: string;
   contents?: Record<string, { url?: string } | undefined>;
   properties?: TProperties;
@@ -184,6 +184,8 @@ export interface UsgsOriginProperties {
   /** How the depth was set, e.g. "from location" or "operator assigned". */
   'depth-type'?: string;
   'evaluation-status'?: string;
+  eventsource?: string;
+  eventsourcecode?: string;
   eventtime?: string;
   'horizontal-error'?: string;
   latitude?: string;
@@ -373,6 +375,7 @@ export interface AftershockForecast {
   model?: string;
   next_update?: string;
   observed?: { magnitude: number; count: number }[];
+  region?: { latitude: number; longitude: number; radius_km: number };
   windows: AftershockForecastWindow[];
 }
 
@@ -442,6 +445,7 @@ export interface DyfiPlace {
 export interface DyfiPlaces {
   place_count: number;
   places: DyfiPlace[];
+  response_count: number;
 }
 
 /** A requested include group the response does not carry, and why. */
@@ -544,6 +548,9 @@ export interface EmscCountResponse {
   count: number;
 }
 
+/** USGS catalog ceiling for radius searches and reusable forecast circles. */
+export const MAX_RADIUS_KM = 20001.6;
+
 /** Query parameters shared by both USGS and EMSC search/count endpoints. */
 export interface EarthquakeQueryParams {
   alertLevel?: string;
@@ -579,4 +586,6 @@ export interface EarthquakeQueryParams {
   radiusKm?: number;
   reviewStatus?: 'automatic' | 'reviewed';
   startTime?: string;
+  /** FDSN catalog revision cutoff independent of the event origin window. */
+  updatedAfter?: string;
 }

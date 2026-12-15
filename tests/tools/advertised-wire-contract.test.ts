@@ -256,7 +256,10 @@ describe('event and FDSN regressions — real service wire path', () => {
           ),
         ),
       );
-      const result = await runToolContract(tool, { source: 'emsc', start_time: '2026-13-45' });
+      const result = await runToolContract(tool, {
+        source: 'emsc',
+        start_time: '2026-01-01T00:00:00+25:00',
+      });
       expect(result.isError).toBe(true);
       expect(result.structuredContent).toMatchObject({
         error: {

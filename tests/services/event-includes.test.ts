@@ -91,6 +91,28 @@ describe('include normalization', () => {
 });
 
 describe('origins — from the detail response, no extra request', () => {
+  it('builds IDs only from complete string pairs and preserves leading zeros', async () => {
+    const detail = JSON.parse(fixture('ci38457511.detail.json'));
+    detail.properties.products.origin = [
+      { eventsource: 'at', eventsourcecode: '00pu7alg' },
+      { eventsource: 'at' },
+      { eventsourcecode: '00pu7alg' },
+      { eventsource: ' ', eventsourcecode: '00pu7alg' },
+      { eventsource: 'at', eventsourcecode: '' },
+      { eventsource: 1, eventsourcecode: '00pu7alg' },
+      { eventsource: 'at', eventsourcecode: 123 },
+      undefined,
+    ].map((properties) => ({ source: 'at', code: 'product', properties }));
+    const { urls } = stubUsgsEvent('ci38457511', {}, () => Response.json(detail));
+    const { origins } = await lookup('ci38457511', ['origins']);
+    expect(urls).toHaveLength(1);
+    expect(origins).toHaveLength(8);
+    expect(origins?.[0]).toEqual({ source: 'at', event_id: 'at00pu7alg', is_preferred: true });
+    for (const row of origins?.slice(1) ?? []) {
+      expect(row).toEqual({ source: 'at', is_preferred: false });
+    }
+  });
+
   it('returns every origin product, preferred first, with sparse fields absent', async () => {
     const { urls } = stubUsgsEvent('ci38457511');
     const result = await lookup('ci38457511', ['origins']);
@@ -256,6 +278,59 @@ describe('QuakeML projection', () => {
 });
 
 describe('aftershock forecast projection', () => {
+  const circle = {
+    regionType: 'circle',
+    regionCenterLat: 0,
+    regionCenterLon: 0,
+    regionRadius: 10,
+  };
+
+  it.for([
+    undefined,
+    null,
+    'invalid',
+    [],
+    {},
+    { ...circle, regionType: 'rectangle' },
+    { ...circle, regionType: undefined },
+    { ...circle, regionCenterLat: undefined },
+    { ...circle, regionCenterLon: null },
+    { ...circle, regionRadius: '10' },
+    { ...circle, regionCenterLat: -90.1 },
+    { ...circle, regionCenterLat: 90.1 },
+    { ...circle, regionCenterLon: -180.1 },
+    { ...circle, regionCenterLon: 180.1 },
+    { ...circle, regionRadius: 0 },
+    { ...circle, regionRadius: -1 },
+    { ...circle, regionRadius: 20001.7 },
+  ])('keeps the forecast without a circle for parameters %j', (parameters) => {
+    const raw = JSON.parse(fixture('us6000u18k.forecast.json'));
+    raw.model.parameters = parameters;
+    const forecast = projectAftershockForecast(JSON.stringify(raw));
+    expect(forecast).not.toHaveProperty('region');
+    expect(forecast.model).toBe('Epidemic-Type aftershock model (Bayesian Combination)');
+    expect(forecast.windows[1]?.bins[2]?.probability).toBe(0.3919);
+  });
+
+  it.each([
+    [-90, -180, 20001.6],
+    [90, 180, 0.01],
+    [0, 0, 10],
+  ] as const)('projects the circle at %s, %s with radius %s km', (latitude, longitude, radius) => {
+    const raw = JSON.parse(fixture('us6000u18k.forecast.json'));
+    raw.model.parameters = {
+      ...circle,
+      regionCenterLat: latitude,
+      regionCenterLon: longitude,
+      regionRadius: radius,
+    };
+    expect(projectAftershockForecast(JSON.stringify(raw)).region).toEqual({
+      latitude,
+      longitude,
+      radius_km: radius,
+    });
+  });
+
   it('projects sparse observed thresholds and the named model without inventing counts', () => {
     const raw = JSON.parse(fixture('us6000qw60.forecast.json'));
     raw.observations = [
@@ -287,6 +362,7 @@ describe('aftershock forecast projection', () => {
       created: '2026-10-26T15:54:39.480Z',
       expires: '2027-10-27T02:21:23.226Z',
       next_update: '2026-11-02T16:00:28.116Z',
+      region: { latitude: 7.5532, longitude: -80.7496, radius_km: 381.6 },
     });
     expect(forecast.windows.map((w) => w.label)).toEqual(['1 Day', '1 Week', '1 Month', '1 Year']);
     const week = forecast.windows[1];
@@ -1077,6 +1153,7 @@ describe('UsgsService.getEvent — the dyfi_places group (issue #84)', () => {
     const { urls: noDyfiUrls } = stubUsgsEvent('us7000tumt');
     const noDyfi = await lookup('us7000tumt', ['dyfi_places']);
     expect(noDyfiUrls).toHaveLength(1);
+    expect(noDyfi).not.toHaveProperty('dyfi_places');
     expect(noDyfi.unavailable_includes).toEqual([
       { group: 'dyfi_places', reason: 'not_published' },
     ]);
@@ -1086,6 +1163,7 @@ describe('UsgsService.getEvent — the dyfi_places group (issue #84)', () => {
     const { urls: noFileUrls } = stubUsgsEvent('us6000u18k', {}, () => Response.json(detail));
     const noFile = await lookup('us6000u18k', ['dyfi_places']);
     expect(noFileUrls).toHaveLength(1);
+    expect(noFile).not.toHaveProperty('dyfi_places');
     expect(noFile.unavailable_includes).toEqual([
       { group: 'dyfi_places', reason: 'not_published' },
     ]);

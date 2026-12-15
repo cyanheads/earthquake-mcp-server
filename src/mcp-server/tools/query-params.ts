@@ -1,98 +1,27 @@
 /**
  * @fileoverview Shared tool-input filter schema and FDSN query-param builder for
  * earthquake_search_events and earthquake_count_events. Owns the single copy of every filter validator
- * the two tools share, so a bound can never drift between them. Resolves the documented
- * 30-day default time window server-side so USGS and EMSC behave identically (EMSC applies
- * no upstream default and would otherwise query its entire catalog), normalizes recoverable
- * timestamp shapes to a canonical form before either adapter builds a request, echoes the
+ * the two tools share. Uses the resolved times from fdsn-dates, echoes the
  * filters that were actually sent, and names the USGS-only filters an EMSC query drops so
  * both tools can report them.
  * @module mcp-server/tools/query-params
  */
 
-import { type Context, z } from '@cyanheads/mcp-ts-core';
-import type { EarthquakeQueryParams } from '@/services/usgs/types.js';
+import { z } from '@cyanheads/mcp-ts-core';
+import { FDSN_TIMESTAMP_PATTERN, type resolveDateBounds } from '@/mcp-server/tools/fdsn-dates.js';
+import { type EarthquakeQueryParams, MAX_RADIUS_KM } from '@/services/usgs/types.js';
 
-/**
- * Timestamp shapes carrying recoverable date intent. The shape admits supported
- * rollovers and lets the upstream handle other calendar values. Ambiguous
- * (`03/05/2020`) and intentless (`last tuesday`, an empty string) input fails locally.
- */
-export const FDSN_TIMESTAMP_PATTERN =
-  /^\d{4}(-\d{1,2}(-\d{1,2})?)?([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
+const timestamp = z
+  .string()
+  .regex(
+    FDSN_TIMESTAMP_PATTERN,
+    'Must be an ISO 8601 date or date-time, e.g. "2026-01-01", "2026-1-1", "2026-05-23T00:00:00", or "2026-05-23T00:00:00.000Z". A bare year expands to January 1st. Slash-separated dates and relative phrases are not accepted.',
+  )
+  .optional();
+const dateRules =
+  'Day overflow, hour 24 and second 60 roll forward with a notice. The server drops nonzero fractions for USGS with a notice and preserves them for EMSC.';
 
-const FDSN_TIMESTAMP_MESSAGE =
-  'Must be an ISO 8601 date or date-time, e.g. "2026-01-01", "2026-1-1", ' +
-  '"2026-05-23T00:00:00", or "2026-05-23T00:00:00.000Z". A bare year expands to January 1st. ' +
-  'Slash-separated dates and relative phrases are not accepted.';
-
-/** Splits a timestamp into its year / month / day parts and whatever trails them. */
-const FDSN_DATE_PARTS = /^(\d{4})(?:-(\d{1,2})(?:-(\d{1,2}))?)?(.*)$/;
-
-/**
- * Canonicalize a caller-supplied timestamp so both upstreams answer the same question.
- * Zero-pads an unpadded month or day and expands a bare year (or year-month) to the first
- * day of the period — `2020` means nothing to USGS (HTTP 200, zero matches) and means
- * `2020-01-01` to EMSC, so the divergence is resolved here rather than left to `source`.
- * Date-only bounds use explicit midnight (`T00:00:00`) so EMSC cannot interpret an end
- * date as the whole named day. Existing time and timezone suffixes remain untouched.
- */
-export function normalizeFdsnTimestamp(value: string): string {
-  const parts = FDSN_DATE_PARTS.exec(value);
-  const year = parts?.[1];
-  if (year === undefined) return value;
-  const month = (parts?.[2] ?? '1').padStart(2, '0');
-  const day = (parts?.[3] ?? '1').padStart(2, '0');
-  return `${year}-${month}-${day}${parts?.[4] || 'T00:00:00'}`;
-}
-
-/** Roll a supported USGS-style date or hour overflow, keeping the written offset and precision. */
-function rollFdsnTimestamp(timestamp: string): string {
-  const parts = FDSN_TIMESTAMP_PATTERN.exec(timestamp);
-  if (!parts) return timestamp;
-  const month = Number(timestamp.slice(5, 7));
-  const day = Number(timestamp.slice(8, 10));
-  const hour = Number(timestamp.slice(11, 13));
-  const minute = Number(timestamp.slice(14, 16));
-  const second = Number(parts[4]?.slice(1, 3) ?? 0);
-  const zone = parts[6];
-  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 24 || minute > 59 || second > 59)
-    return timestamp;
-  if (zone && zone !== 'Z' && (Number(zone.slice(1, 3)) > 23 || Number(zone.slice(-2)) > 59))
-    return timestamp;
-
-  // Calendar arithmetic in UTC avoids local daylight-saving transitions and Date's 1900 offset for years 00–99.
-  const date = new Date(0);
-  date.setUTCFullYear(Number(timestamp.slice(0, 4)), month - 1, day + Number(hour === 24));
-  if (date.getUTCFullYear() > 9999) return timestamp;
-  const time = hour === 24 ? `${timestamp[10]}00${timestamp.slice(13)}` : timestamp.slice(10);
-  return `${date.toISOString().slice(0, 10)}${time}`;
-}
-
-type BoundField = 'start_time' | 'end_time';
-type DateRollover = { field: BoundField; supplied: string; forwarded: string };
-
-/** Resolve explicit date bounds once for range validation, forwarding, and rollover notices. */
-export function resolveDateBounds(input: EarthquakeFilterInput) {
-  const rollovers: DateRollover[] = [];
-  const resolve = (field: BoundField) => {
-    const supplied = input[field];
-    if (supplied == null) return;
-    const canonical = normalizeFdsnTimestamp(supplied);
-    const forwarded = rollFdsnTimestamp(canonical);
-    if (forwarded !== canonical) rollovers.push({ field, supplied, forwarded });
-    return forwarded;
-  };
-  return { startTime: resolve('start_time'), endTime: resolve('end_time'), rollovers };
-}
-
-/** Log each rolled bound and return its display text for composition with other notices. */
-export function reportDateRollovers(rollovers: readonly DateRollover[], ctx: Context): string[] {
-  return rollovers.map(({ field, supplied, forwarded }) => {
-    ctx.log.info('Rolled earthquake time bound', { field, supplied, forwarded });
-    return `Rolled ${field} from "${supplied}" to "${forwarded}".`;
-  });
-}
+type ResolvedDates = Extract<ReturnType<typeof resolveDateBounds>, { startTime: string }>;
 
 /**
  * Filter validators shared by the earthquake_search_events and earthquake_count_events input schemas.
@@ -101,25 +30,15 @@ export function reportDateRollovers(rollovers: readonly DateRollover[], ctx: Con
  * themselves exist in exactly one place.
  */
 export const earthquakeFilterFields = {
-  start_time: z
-    .string()
-    .regex(FDSN_TIMESTAMP_PATTERN, FDSN_TIMESTAMP_MESSAGE)
-    .optional()
-    .describe(
-      'Start of time range as ISO 8601 (e.g. "2026-01-01" or "2026-05-23T00:00:00"). ' +
-        'A bare year expands to January 1st and an unpadded month or day is zero-padded, ' +
-        'with date-only values resolved to midnight (T00:00:00) on both sources. Supported day-of-month overflow and hour 24 roll forward with a notice. Timezone suffixes are preserved. ' +
-        'Defaults to 30 days before end_time (or before the current time) if omitted — ' +
-        'applied server-side so USGS and EMSC honor the same window.',
-    ),
-  end_time: z
-    .string()
-    .regex(FDSN_TIMESTAMP_PATTERN, FDSN_TIMESTAMP_MESSAGE)
-    .optional()
-    .describe(
-      'End of time range as ISO 8601, in the same forms start_time accepts. ' +
-        'Date-only values mean midnight at the start of the named day. Supported day-of-month overflow and hour 24 roll forward with a notice. Defaults to current time if omitted.',
-    ),
+  start_time: timestamp.describe(
+    `Start of the origin window as ISO 8601 (e.g. "2026-01-01" or "2026-05-23T00:00:00"). A bare year expands to January 1st, single-digit months and days are padded, and dates resolve to midnight. Offsetless times use UTC. Timezone suffixes are preserved. Defaults to 30 days before end_time or now. ${dateRules}`,
+  ),
+  end_time: timestamp.describe(
+    `End of the origin window in the same forms as start_time. Dates mean midnight at the start of the named day. Defaults to now. ${dateRules}`,
+  ),
+  updated_after: timestamp.describe(
+    `Only events updated after this timestamp, in the same forms as start_time. Independent of origin time. The default 30-day origin window still applies, so set start_time for older events. ${dateRules}`,
+  ),
   min_magnitude: z
     .number()
     .min(-1)
@@ -145,11 +64,10 @@ export const earthquakeFilterFields = {
   radius_km: z
     .number()
     .min(0)
-    .max(20001.6)
+    .max(MAX_RADIUS_KM)
     .optional()
     .describe(
-      "Search radius in kilometers from the lat/lon point. Max 20001.6, the ceiling USGS enforces — half the Earth's great-circle circumference. " +
-        'Converted to degrees for EMSC (1° ≈ 111.2 km).',
+      `Search radius in kilometers from the lat/lon point. Max ${MAX_RADIUS_KM}, the ceiling USGS enforces — half the Earth's great-circle circumference. Converted to degrees for EMSC (1° ≈ 111.2 km).`,
     ),
   min_latitude: z
     .number()
@@ -310,7 +228,7 @@ export function ignoredUsgsFilters(
 /** Return a strictly inverted pair after resolving supported calendar rollovers. */
 export function invertedRange(
   input: EarthquakeFilterInput,
-  { startTime, endTime } = resolveDateBounds(input),
+  { inverted }: ResolvedDates,
 ): string | undefined {
   for (const [min, max] of [
     ['min_magnitude', 'max_magnitude'],
@@ -319,73 +237,22 @@ export function invertedRange(
     if (input[min] != null && input[max] != null && input[min] > input[max])
       return `${min} (${input[min]}) is above ${max} (${input[max]}).`;
   }
-  if (startTime == null || endTime == null) return;
-  const instant = (normalized: string) => {
-    const date = normalized.slice(0, 10);
-    const calendar = new Date(`${date}T00:00:00Z`);
-    if (Number.isNaN(calendar.getTime()) || calendar.toISOString().slice(0, 10) !== date) return;
-    const parts = FDSN_TIMESTAMP_PATTERN.exec(normalized);
-    const timeMs = Date.parse(parts?.[6] ? normalized : `${normalized}Z`);
-    if (Number.isNaN(timeMs)) return;
-    return { timeMs, fraction: parts?.[5]?.slice(1) ?? '' };
-  };
-  const start = instant(startTime);
-  const end = instant(endTime);
-  if (start == null || end == null) return;
-  const precision = Math.max(start.fraction.length, end.fraction.length);
-  if (
-    start.timeMs > end.timeMs ||
-    (start.timeMs === end.timeMs &&
-      start.fraction.padEnd(precision, '0') > end.fraction.padEnd(precision, '0'))
-  )
-    return `start_time (${input.start_time}) is after end_time (${input.end_time}).`;
+  if (inverted) return `start_time (${input.start_time}) is after end_time (${input.end_time}).`;
   return undefined;
 }
 
-/** Documented default time window applied when start_time is omitted. */
-const DEFAULT_WINDOW_DAYS = 30;
-const DAY_MS = 86_400_000;
-
 /**
- * Resolve the default start time: 30 days before end_time, or before now when
- * end_time is also omitted. FDSN offsetless timestamps denote UTC. Returns undefined
- * for an unparseable end_time — the upstream API rejects the bad end_time itself.
- */
-export function defaultStartTime(endTime?: string): string | undefined {
-  const suffix = endTime != null ? FDSN_DATE_PARTS.exec(endTime)?.[4]?.slice(-6) : undefined;
-  const utcEndTime =
-    endTime != null &&
-    suffix != null &&
-    !suffix.includes('Z') &&
-    !suffix.includes('+') &&
-    !suffix.includes('-')
-      ? `${normalizeFdsnTimestamp(endTime)}Z`
-      : endTime;
-  const anchor = utcEndTime != null ? new Date(utcEndTime) : new Date();
-  if (Number.isNaN(anchor.getTime())) return;
-  const startTime = new Date(anchor.getTime() - DEFAULT_WINDOW_DAYS * DAY_MS).toISOString();
-  const subMilliseconds = utcEndTime && FDSN_TIMESTAMP_PATTERN.exec(utcEndTime)?.[5]?.slice(4);
-  // Subtracting whole UTC days retains digits below Date's millisecond precision.
-  return subMilliseconds && /[1-9]/.test(subMilliseconds)
-    ? `${startTime.slice(0, -1)}${subMilliseconds}Z`
-    : startTime;
-}
-
-/**
- * Build FDSN query params from tool input, canonicalizing caller-supplied timestamps and
- * applying the 30-day start-time default. Every value returned here is one both adapters
- * forward verbatim, so a tool's queryEcho built from this result reports only what was
- * actually sent. Conditional spreads satisfy exactOptionalPropertyTypes.
+ * Build FDSN query params from filters and the resolved provider timestamps.
+ * filterQueryEcho uses this same result to mirror the adapter's wire values.
  */
 export function buildQueryParams(
   input: EarthquakeFilterInput,
-  dates = resolveDateBounds(input),
+  { startTime, endTime, updatedAfter }: ResolvedDates,
 ): EarthquakeQueryParams {
-  const { endTime } = dates;
-  const startTime = dates.startTime ?? defaultStartTime(endTime);
   return {
-    ...(startTime != null ? { startTime } : {}),
+    startTime,
     ...(endTime != null ? { endTime } : {}),
+    ...(updatedAfter != null ? { updatedAfter } : {}),
     ...(input.min_magnitude != null ? { minMagnitude: input.min_magnitude } : {}),
     ...(input.max_magnitude != null ? { maxMagnitude: input.max_magnitude } : {}),
     ...(input.latitude != null ? { latitude: input.latitude } : {}),
@@ -418,6 +285,70 @@ export function buildQueryParams(
   };
 }
 
+/** Effective filters echoed by both tools. Search adds paging and ordering. */
+export const queryEchoFields = {
+  start_time: z
+    .string()
+    .optional()
+    .describe('Applied start time; defaults to 30 days before end/now.'),
+  end_time: z
+    .string()
+    .optional()
+    .describe('Applied end time; absent means upstream current-time default.'),
+  updated_after: z
+    .string()
+    .optional()
+    .describe('Applied catalog update cutoff, independent of the origin window.'),
+  min_magnitude: z.number().optional().describe('Applied minimum magnitude.'),
+  max_magnitude: z.number().optional().describe('Applied maximum magnitude.'),
+  latitude: z.number().optional().describe('Circle latitude, degrees.'),
+  longitude: z.number().optional().describe('Circle longitude, degrees.'),
+  radius_km: z
+    .number()
+    .optional()
+    .describe('Search radius in km sent upstream (converted to degrees for EMSC).'),
+  min_latitude: z
+    .number()
+    .optional()
+    .describe('Southern bounding-box edge sent upstream, in degrees.'),
+  max_latitude: z
+    .number()
+    .optional()
+    .describe('Northern bounding-box edge sent upstream, in degrees.'),
+  min_longitude: z
+    .number()
+    .optional()
+    .describe('Western bounding-box edge sent upstream, in degrees.'),
+  max_longitude: z
+    .number()
+    .optional()
+    .describe('Eastern bounding-box edge sent upstream, in degrees.'),
+  min_depth_km: z.number().optional().describe('Applied minimum depth, km.'),
+  max_depth_km: z.number().optional().describe('Applied maximum depth, km.'),
+  alert_level: z.string().optional().describe('Applied minimum PAGER alert; absent for EMSC.'),
+  min_felt: z.number().optional().describe('Applied minimum DYFI response count; absent for EMSC.'),
+  min_significance: z
+    .number()
+    .optional()
+    .describe('Applied minimum significance; absent for EMSC.'),
+  min_mmi: z
+    .number()
+    .optional()
+    .describe('Applied minimum ShakeMap intensity (MMI); absent for EMSC.'),
+  min_cdi: z
+    .number()
+    .optional()
+    .describe('Applied minimum DYFI community intensity (CDI); absent for EMSC.'),
+  event_type: z.string().optional().describe('Applied event type; absent for EMSC.'),
+  magnitude_type: z.string().optional().describe('Applied magnitude type.'),
+  product_type: z.string().optional().describe('Applied required product; USGS only.'),
+  review_status: z
+    .enum(['automatic', 'reviewed'])
+    .optional()
+    .describe('Applied review status; USGS only.'),
+  source: z.enum(['usgs', 'emsc']).describe('Data source queried.'),
+};
+
 /**
  * Echo of the shared filters an adapter will send, keyed by the tool-input names a caller
  * would re-supply. Built from the params rather than the raw input, so server-resolved and
@@ -430,6 +361,7 @@ export function filterQueryEcho(params: EarthquakeQueryParams, source: 'usgs' | 
   return {
     ...(params.startTime != null ? { start_time: params.startTime } : {}),
     ...(params.endTime != null ? { end_time: params.endTime } : {}),
+    ...(params.updatedAfter != null ? { updated_after: params.updatedAfter } : {}),
     ...(params.minMagnitude != null ? { min_magnitude: params.minMagnitude } : {}),
     ...(params.maxMagnitude != null ? { max_magnitude: params.maxMagnitude } : {}),
     ...(params.latitude != null ? { latitude: params.latitude } : {}),

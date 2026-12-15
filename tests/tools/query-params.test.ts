@@ -3,19 +3,36 @@
  * @module tests/tools/query-params.test
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
-  buildQueryParams,
-  defaultStartTime,
-  earthquakeFilterFields,
   FDSN_TIMESTAMP_PATTERN,
+  normalizeFdsnTimestamp,
+  resolveDateBounds,
+} from '@/mcp-server/tools/fdsn-dates.js';
+import {
+  buildQueryParams as build,
+  invertedRange as checkRange,
+  type EarthquakeFilterInput,
+  earthquakeFilterFields,
   filterQueryEcho,
   ignoredUsgsFilters,
-  invertedRange,
-  normalizeFdsnTimestamp,
 } from '@/mcp-server/tools/query-params.js';
 
 const DAY_MS = 86_400_000;
+
+function validDates(input: EarthquakeFilterInput, source: 'usgs' | 'emsc') {
+  const dates = resolveDateBounds(input, source);
+  if (dates.invalidDate !== undefined) throw new Error(dates.invalidDate);
+  return dates;
+}
+
+function buildQueryParams(input: EarthquakeFilterInput, source: 'usgs' | 'emsc' = 'usgs') {
+  return build(input, validDates(input, source));
+}
+
+function invertedRange(input: EarthquakeFilterInput) {
+  return checkRange(input, validDates(input, 'usgs'));
+}
 
 describe('invertedRange', () => {
   it('keeps magnitude and product vocabularies open and normalizes optional blank filters', () => {
@@ -42,9 +59,11 @@ describe('invertedRange', () => {
       invertedRange({ start_time: '2025-1-1 00:00', end_time: '2025-01-01T00:00:00Z' }),
     ).toBeUndefined();
   });
-  it('compares a supported rollover and leaves other calendar values to the upstream', () => {
+  it('compares a supported rollover and identifies invalid dates separately', () => {
     const end_time = '2025-01-01';
-    expect(invertedRange({ start_time: '2025-13-45', end_time })).toBeUndefined();
+    expect(resolveDateBounds({ start_time: '2025-13-45', end_time }, 'usgs').invalidDate).toContain(
+      'start_time',
+    );
     expect(invertedRange({ start_time: '2025-02-30', end_time })).toBe(
       'start_time (2025-02-30) is after end_time (2025-01-01).',
     );
@@ -72,21 +91,45 @@ describe('defaultStartTime', () => {
   });
 
   it('resolves to exactly 30 days before an explicit end_time', () => {
-    expect(defaultStartTime('2026-06-30')).toBe(
+    expect(buildQueryParams({ end_time: '2026-06-30' }).startTime).toBe(
       new Date(new Date('2026-06-30').getTime() - 30 * DAY_MS).toISOString(),
     );
   });
 
-  it('resolves to ~30 days before now when end_time is omitted', () => {
-    const before = Date.now();
-    const resolved = new Date(defaultStartTime()!).getTime();
-    const after = Date.now();
-    expect(resolved).toBeGreaterThanOrEqual(before - 30 * DAY_MS);
-    expect(resolved).toBeLessThanOrEqual(after - 30 * DAY_MS);
+  it('uses the current instant for the 30-day window even with a revision cutoff', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-06-30T05:04:03.123Z'));
+      for (const input of [{}, { updated_after: '2020' }]) {
+        expect(validDates(input, 'usgs')).toMatchObject({
+          startTime: '2026-05-31T05:04:03.000Z',
+          changes: [],
+        });
+        expect(validDates(input, 'emsc')).toMatchObject({
+          startTime: '2026-05-31T05:04:03.123Z',
+          changes: [],
+        });
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it('returns undefined for an unparseable end_time (upstream rejects it)', () => {
-    expect(defaultStartTime('not-a-date')).toBeUndefined();
+  it('refuses an unparseable end_time instead of dropping the default', () => {
+    expect(resolveDateBounds({ end_time: 'not-a-date' }, 'usgs').invalidDate).toContain(
+      'not-a-date',
+    );
+  });
+
+  it.each([
+    ['2026-01-01T00:00:00+24:00', '2025-12-01T00:00:00.000Z'],
+    ['2026-01-01T00:00:00+24:01', '2025-11-30T23:59:00.000Z'],
+    ['9999-12-31T24:30', '9999-12-02T00:30:00.000Z'],
+    ['2026-12-31T23:59:60Z', '2026-12-02T00:00:00.000Z'],
+    ['2026-02-30T24:30:60', '2026-02-01T00:31:00.000Z'],
+  ])('derives the 30-day start for %s', (end_time, expected) => {
+    for (const source of ['usgs', 'emsc'] as const)
+      expect(buildQueryParams({ end_time }, source).startTime).toBe(expected);
   });
 });
 
@@ -99,7 +142,7 @@ describe('buildQueryParams', () => {
     ['2026-12-31 24:00:00.0000001Z', '2027-01-01 00:00:00.0000001Z'],
     ['0099-12-31T24:30', '0100-01-01T00:30'],
   ])('uses the effective calendar date for %s', (bound, expected) => {
-    expect(buildQueryParams({ start_time: bound, end_time: bound })).toMatchObject({
+    expect(buildQueryParams({ start_time: bound, end_time: bound }, 'emsc')).toMatchObject({
       startTime: expected,
       endTime: expected,
     });
@@ -115,7 +158,8 @@ describe('buildQueryParams', () => {
   it.each(['2026-03-31T22:39:43.347522Z', '2026-03-31T24:39:43.347522+02:00'])(
     'preserves sub-millisecond precision in the 30-day default for %s',
     (end_time) => {
-      expect(buildQueryParams({ end_time }).startTime).toBe('2026-03-01T22:39:43.347522Z');
+      expect(buildQueryParams({ end_time }, 'emsc').startTime).toBe('2026-03-01T22:39:43.347522Z');
+      expect(buildQueryParams({ end_time }, 'usgs').startTime).toBe('2026-03-01T22:39:43.000Z');
     },
   );
 
@@ -126,18 +170,21 @@ describe('buildQueryParams', () => {
     '2026-02-32T24:30',
     '2026-02-30T25:30',
     '2026-02-30T24:60',
-    '2026-02-30T24:30:60',
     '2026-02-30T24:30:61',
-    '2026-02-30T24:30:00+24:00',
-    '2026-02-30T24:30:00+01:60',
-    '9999-12-31T24:30',
-  ])('keeps the existing upstream path for %s', (bound) => {
-    expect(buildQueryParams({ start_time: bound, end_time: bound })).toMatchObject({
-      startTime: bound,
-      endTime: bound,
-    });
-    expect(invertedRange({ start_time: bound, end_time: '2025-01-01' })).toBeUndefined();
+  ])('rejects unsupported components in %s before rollover', (bound) => {
+    expect(resolveDateBounds({ start_time: bound }, 'usgs').invalidDate).toContain(bound);
   });
+
+  it.each(['2026-02-30T24:30:00+25:00', '2026-02-30T24:30:00+01:60', '9999-12-31T24:30'])(
+    'keeps the existing upstream path for %s',
+    (bound) => {
+      expect(buildQueryParams({ start_time: bound, end_time: bound })).toMatchObject({
+        startTime: bound,
+        endTime: bound,
+      });
+      expect(invertedRange({ start_time: bound, end_time: '2025-01-01' })).toBeUndefined();
+    },
+  );
 
   it('applies the 30-day default when start_time is omitted (issue #12)', () => {
     const params = buildQueryParams({ end_time: '2026-06-30', min_magnitude: 5 });
@@ -146,6 +193,16 @@ describe('buildQueryParams', () => {
     );
     expect(params.endTime).toBe('2026-06-30T00:00:00');
     expect(params.minMagnitude).toBe(5);
+  });
+
+  it.each([
+    ['2026-02-30T24:30:00+24:00', '2026-03-03T00:30:00+24:00'],
+    ['2026-11-31T03:07:60+2400', '2026-12-01T03:08:00+2400'],
+    ['2026-11-31T03:07:60-24:59', '2026-12-01T03:08:00-24:59'],
+  ])('rolls %s without rewriting the offset', (start_time, expected) => {
+    expect(buildQueryParams({ start_time }).startTime).toBe(expected);
+    expect(invertedRange({ start_time, end_time: expected })).toBeUndefined();
+    expect(invertedRange({ start_time, end_time: '2025' })).toContain('start_time');
   });
 
   it('resolves an explicit date-only start_time to midnight', () => {
@@ -252,7 +309,7 @@ describe('normalizeFdsnTimestamp (issue #29)', () => {
     '2026-05-23T04:05:06.123456+02:30',
   ])('preserves the explicit timestamp bytes for %s', (value) => {
     expect(normalizeFdsnTimestamp(value)).toBe(value);
-    expect(buildQueryParams({ start_time: value, end_time: value })).toMatchObject({
+    expect(buildQueryParams({ start_time: value, end_time: value }, 'emsc')).toMatchObject({
       startTime: value,
       endTime: value,
     });
@@ -323,8 +380,10 @@ describe('FDSN_TIMESTAMP_PATTERN (issue #29)', () => {
   it('admits what defaultStartTime emits, so the server default is never self-rejected', () => {
     // Acceptance criterion: defaultStartTime()'s .toISOString() output must survive
     // whatever validator lands on the input field.
-    expect(FDSN_TIMESTAMP_PATTERN.test(defaultStartTime()!)).toBe(true);
-    expect(FDSN_TIMESTAMP_PATTERN.test(defaultStartTime('2026-06-30')!)).toBe(true);
+    expect(FDSN_TIMESTAMP_PATTERN.test(validDates({}, 'usgs').startTime)).toBe(true);
+    expect(
+      FDSN_TIMESTAMP_PATTERN.test(validDates({ end_time: '2026-06-30' }, 'emsc').startTime),
+    ).toBe(true);
   });
 });
 
@@ -349,11 +408,13 @@ describe('buildQueryParams — timestamp normalization (issue #29)', () => {
 
   it('leaves the server-resolved default in its own ISO form', () => {
     const params = buildQueryParams({ end_time: '2026-06-30' });
-    expect(params.startTime).toBe(defaultStartTime('2026-06-30'));
+    expect(params.startTime).toBe('2026-05-31T00:00:00.000Z');
   });
 
-  it('forwards a calendar-invalid date so the upstream is what rejects it', () => {
-    expect(buildQueryParams({ start_time: '2026-13-45' }).startTime).toBe('2026-13-45T00:00:00');
+  it('identifies a calendar-invalid date without silently normalizing its components', () => {
+    expect(resolveDateBounds({ start_time: '2026-13-45' }, 'usgs').invalidDate).toContain(
+      '2026-13-45',
+    );
   });
 });
 

@@ -12,6 +12,7 @@ describe('projectDyfiPlaces — format and projection (issue #84)', () => {
   it('parses mixed international and US/PR ZIP rows from us6000u18k and preserves CDI order', () => {
     const result = projectDyfiPlaces(fixture('us6000u18k.cdi_zip.txt'));
     expect(result.place_count).toBe(7);
+    expect(result.response_count).toBe(17);
     expect(result.places).toEqual([
       {
         place: 'Macaracas, Los Santos, Panama',
@@ -131,7 +132,11 @@ describe('projectDyfiPlaces — format and projection (issue #84)', () => {
   it('returns an empty list for a header-only file', () => {
     const headerOnly =
       '# Columns: ZIP/Location,CDI,No. of responses,Hypocentral distance,Latitude,Longitude,Suspect?,Standard deviation,City,State[,cityid]\n\n';
-    expect(projectDyfiPlaces(headerOnly)).toEqual({ place_count: 0, places: [] });
+    expect(projectDyfiPlaces(headerOnly)).toEqual({
+      place_count: 0,
+      response_count: 0,
+      places: [],
+    });
   });
 
   it.each([

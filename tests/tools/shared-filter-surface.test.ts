@@ -14,11 +14,12 @@ import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import type { StorageService } from '@cyanheads/mcp-ts-core/storage';
 import { createMockContext, getEnrichment, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
+import { marked } from 'marked';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { earthquakeCountEvents } from '@/mcp-server/tools/definitions/earthquake-count-events.tool.js';
 import { earthquakeSearchEvents } from '@/mcp-server/tools/definitions/earthquake-search-events.tool.js';
 import { earthquakeFilterFields } from '@/mcp-server/tools/query-params.js';
-import type { EarthquakeEventOutput } from '@/mcp-server/tools/schemas.js';
+import { type EarthquakeEventOutput, renderQueryEcho } from '@/mcp-server/tools/schemas.js';
 import {
   emscMagnitudeCaseNotice,
   renderNotice,
@@ -80,14 +81,14 @@ describe('shared filter surface — bounds are identical across both tools (issu
     expect(shapeOf(earthquakeSearchEvents)).toEqual(shapeOf(earthquakeCountEvents));
     // Guard the guard: a typo in SHARED_FIELDS would make the comparison vacuous.
     expect(SHARED_FIELDS).toContain('radius_km');
-    expect(Object.keys(shapeOf(earthquakeSearchEvents))).toHaveLength(22);
+    expect(Object.keys(shapeOf(earthquakeSearchEvents))).toHaveLength(23);
   });
 
   it('publishes a readable pattern for the date fields so a caller can self-correct', () => {
     const emitted = z.toJSONSchema(earthquakeSearchEvents.input, { io: 'input' }) as {
       properties: Record<string, { pattern?: string }>;
     };
-    for (const field of ['start_time', 'end_time']) {
+    for (const field of ['start_time', 'end_time', 'updated_after']) {
       expect(emitted.properties[field]?.pattern).toContain('\\d{4}');
     }
   });
@@ -99,10 +100,11 @@ describe.each(tools)('$name — start_time / end_time validation (issue #29)', (
     (value) => {
       expect(tool.input.parse({ start_time: value }).start_time).toBe(value);
       expect(tool.input.parse({ end_time: value }).end_time).toBe(value);
+      expect(tool.input.parse({ updated_after: value }).updated_after).toBe(value);
     },
   );
 
-  it('accepts a calendar-invalid but digit-shaped date, leaving it to the upstream', () => {
+  it('accepts a calendar-invalid but digit-shaped date for handler validation', () => {
     expect(tool.input.parse({ start_time: '2026-13-45' }).start_time).toBe('2026-13-45');
   });
 
@@ -113,7 +115,7 @@ describe.each(tools)('$name — start_time / end_time validation (issue #29)', (
     'last tuesday',
     '[object Object]T00:00:00',
   ])('rejects %s locally, naming the field and the accepted format', (value) => {
-    for (const field of ['start_time', 'end_time'] as const) {
+    for (const field of ['start_time', 'end_time', 'updated_after'] as const) {
       const result = tool.input.safeParse({ [field]: value });
       expect(result.success).toBe(false);
       const issue = result.error?.issues[0];
@@ -238,6 +240,7 @@ describe('shared filter surface — handler behavior', () => {
     usgsAccessor = vi.spyOn(usgsModule, 'getUsgsService').mockReturnValue({
       searchEvents: mockUsgsSearch,
       countEvents: mockUsgsCount,
+      getVocabulary: async () => vocabulary,
     } as unknown as usgsModule.UsgsService);
     emscAccessor = vi.spyOn(emscModule, 'getEmscService').mockReturnValue({
       searchEvents: mockEmscSearch,
@@ -441,6 +444,7 @@ describe('shared filter surface — handler behavior', () => {
   const USGS_PARAM_OF: Record<string, string> = {
     start_time: 'starttime',
     end_time: 'endtime',
+    updated_after: 'updatedafter',
     min_magnitude: 'minmagnitude',
     max_magnitude: 'maxmagnitude',
     latitude: 'latitude',
@@ -468,6 +472,7 @@ describe('shared filter surface — handler behavior', () => {
   const fullFilterInput = {
     start_time: '2020-3-5',
     end_time: '2020-03-06',
+    updated_after: '2026-02-30',
     min_magnitude: 2.5,
     max_magnitude: 8,
     latitude: 35,
@@ -522,6 +527,7 @@ describe('shared filter surface — handler behavior', () => {
           const sent = await querystringFor(source, params);
           const echo = getEnrichment(ctx).queryEcho as Record<string, unknown>;
           const paramOf = source === 'usgs' ? USGS_PARAM_OF : EMSC_PARAM_OF;
+          expect(echo.updated_after).toBe('2026-03-02T00:00:00');
 
           // Forward direction: nothing is echoed that was not sent.
           for (const [key, value] of Object.entries(echo)) {
@@ -628,6 +634,102 @@ describe('shared filter surface — handler behavior', () => {
 
   // --- content[] surface ----------------------------------------------------------------
 
+  it('omits undefined query fields and preserves zero', () => {
+    expect(renderQueryEcho({ latitude: 0, min_felt: undefined, offset: 1 })).toBe(
+      '**Query echo:** latitude=0 · offset=1',
+    );
+  });
+
+  it('leaves times and coordinates unescaped', () => {
+    expect(renderQueryEcho({ start_time: '2026-06-24T12:34:56.000Z', latitude: 1.25 })).toBe(
+      '**Query echo:** start_time=2026-06-24T12:34:56.000Z · latitude=1.25',
+    );
+  });
+
+  describe.each(tools)('$name — query echo text', ({ tool }) => {
+    function parseTrailer(result: Awaited<ReturnType<typeof runToolContract>>, gfm = false) {
+      const trailer = result.content?.at(-1);
+      if (trailer?.type !== 'text') throw new Error('Missing query trailer');
+      return marked.parse(trailer.text, { async: false, gfm });
+    }
+
+    it.each([
+      '[a](https://example.org)',
+      'visit http://example.org',
+      'visit www.example.org',
+      'user@example.org',
+      'FTP://example.org',
+    ])('keeps %s literal in both the echo and notice', async (value) => {
+      const event_type = `earthquake,${value}`;
+      const result = await runToolContract(tool, { event_type });
+      expect(result.structuredContent).toMatchObject({
+        queryEcho: { event_type },
+        notice: expect.stringContaining(value),
+      });
+      for (const gfm of [false, true]) {
+        const parsed = parseTrailer(result, gfm);
+        expect(parsed).not.toContain('<a ');
+        expect(parsed).toContain(`event_type=${event_type} · source=usgs`);
+        expect(parsed).toContain(`&quot;${value}&quot; is not a listed USGS event type`);
+      }
+    });
+
+    it.each([
+      ['*unknown*', 'earthquake,*unknown*'],
+      ['<unknown>', 'earthquake,&lt;unknown&gt;'],
+      ['[a](https://example.org)', 'earthquake,[a](https://example.org)'],
+      ['a\n\n# b', 'earthquake,a<br><br># b'],
+      ['a\rb', '&quot;earthquake,a\\rb&quot;'],
+      ['a\r\nb', '&quot;earthquake,a\\r\\nb&quot;'],
+      ['a\0b', '&quot;earthquake,a\\u0000b&quot;'],
+    ])('keeps %j literal in a normalized list and preserves the notice', async (value, html) => {
+      const result = await runToolContract(tool, { event_type: `earthquake, ${value}` });
+      expect(result.structuredContent).toMatchObject({
+        queryEcho: { event_type: `earthquake,${value}` },
+        notice: expect.stringContaining('is not a listed USGS event type'),
+      });
+      const parsed = parseTrailer(result);
+      expect(parsed).toContain(`event_type=${html} · source=usgs`);
+      expect(parsed).toContain('<blockquote>');
+      expect(parsed).not.toMatch(/<(?:em|unknown|h1|a)\b/);
+    });
+
+    it.each(['usgs', 'emsc'] as const)('escapes applied %s type filters', async (source) => {
+      const result = await runToolContract(tool, {
+        source,
+        magnitude_type: '*mb*',
+        product_type: '<pager>',
+      });
+      expect(result.structuredContent).toMatchObject({ queryEcho: { magnitude_type: '*mb*' } });
+      const parsed = parseTrailer(result);
+      expect(parsed).toContain('magnitude_type=*mb*');
+      if (source === 'usgs') {
+        expect(result.structuredContent).toMatchObject({ queryEcho: { product_type: '<pager>' } });
+        expect(parsed).toContain('product_type=&lt;pager&gt;');
+      } else {
+        expect(result.structuredContent).toMatchObject({ ignoredFilters: ['product_type'] });
+        expect(parsed).not.toContain('product_type=');
+      }
+    });
+
+    it('renders the normalized filters and omits USGS-only values on EMSC', async () => {
+      const result = await runToolContract(tool, {
+        source: 'emsc',
+        magnitude_type: ' mb ',
+        product_type: 'moment-tensor',
+        event_type: 'earthquake',
+      });
+      expect(result.structuredContent).toMatchObject({
+        queryEcho: { magnitude_type: 'mb', source: 'emsc' },
+        ignoredFilters: ['event_type', 'product_type'],
+      });
+      const text = JSON.stringify(result.content);
+      expect(text).toContain('magnitude_type=mb · source=emsc');
+      expect(text).not.toContain('event_type=');
+      expect(text).not.toContain('product_type=');
+    });
+  });
+
   describe.each(tools)(
     '$name — the box reaches content[], not just structuredContent',
     ({ name, tool }) => {
@@ -667,7 +769,7 @@ describe('shared filter surface — handler behavior', () => {
     );
     expect(empty.count).toBe(0);
     expect((earthquakeSearchEvents.format!(empty)[0] as { text: string }).text).toContain(
-      'No events matched the query.',
+      'No events on this page.',
     );
     expect(getEnrichment(emptyCtx).notice).toContain('broadening');
   });
@@ -844,10 +946,18 @@ describe('emscMagnitudeCaseNotice', () => {
 describe('renderNotice — caller text in a notice stays text on content[] (issue #66)', () => {
   it.each([
     'event_type "*quake* `x`" is not a listed USGS event type.',
-    'product_type "[a](https://x.test) <b> &amp; |c| ~d~" is not listed.',
+    'product_type "[a](x.test) <b> &amp; |c| ~d~" is not listed.',
     'magnitude_type "_m_ \\w __x" and "a b\u000bc" are not listed.',
   ])('reads back as the escaped whole line would: %s', (notice) => {
     expect(renderNotice(notice)).toBe(`> ${escapeMarkdownInline(notice)}`);
+  });
+
+  it('escapes a URL alongside other Markdown punctuation', () => {
+    expect(
+      renderNotice('product_type "[a](https://x.test) <b> &amp; |c| ~d~" is not listed.'),
+    ).toBe(
+      '> product_type "\\[a\\](https\\://x.test) \\<b> \\&amp; \\|c\\| \\~d\\~" is not listed.',
+    );
   });
 
   it('escapes Markdown punctuation and leaves server text untouched', () => {

@@ -174,6 +174,7 @@ export function projectDyfiPlaces(text: string): DyfiPlaces {
   const sorted = places.toSorted((a, b) => b.cdi - a.cdi);
   return {
     place_count: sorted.length,
+    response_count: sorted.reduce((sum, row) => sum + row.responses, 0),
     places: sorted,
   };
 }

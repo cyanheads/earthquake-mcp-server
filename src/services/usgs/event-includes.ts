@@ -177,9 +177,11 @@ export function unpublishedIncludes(groups: readonly EventIncludeGroup[]): Event
 /** One `origin` product's properties; the first product is the one USGS prefers. */
 function projectOrigin(product: UsgsProduct<UsgsOriginProperties>, index: number): EventOrigin {
   const p = product.properties;
+  const network = typeof p?.eventsource === 'string' ? p.eventsource.trim() : undefined;
+  const code = typeof p?.eventsourcecode === 'string' ? p.eventsourcecode.trim() : undefined;
   return {
     ...maybe('source', product.source),
-    ...maybe('event_id', product.code),
+    ...maybe('event_id', network && code ? `${network}${code}` : undefined),
     is_preferred: index === 0,
     ...maybe('time', p?.eventtime),
     ...maybe('latitude', num(p?.latitude)),

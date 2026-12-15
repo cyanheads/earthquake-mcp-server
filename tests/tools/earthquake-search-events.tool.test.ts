@@ -398,7 +398,7 @@ describe('earthquakeSearchEvents — queryEcho enrichment (issue #11)', () => {
     expect(echo.offset).toBe(101);
   });
 
-  it('omits offset from the echo when the first page was fetched', async () => {
+  it('omits offset from the echo when the caller omitted it', async () => {
     mockUsgsSearch.mockResolvedValue({ events: [sampleEvent], count: 1 });
 
     const ctx = createMockContext({ errors: earthquakeSearchEvents.errors });
@@ -551,7 +551,7 @@ describe('earthquakeSearchEvents — offset paging (issue #19)', () => {
     expect(notice).not.toContain('increase limit');
   });
 
-  it('an empty page past the end says the previous page was the last', async () => {
+  it('an empty page past the end directs callers back to a lower offset', async () => {
     mockUsgsSearch.mockResolvedValue({ events: [], count: 0 });
 
     const ctx = createMockContext({ errors: earthquakeSearchEvents.errors });
@@ -559,8 +559,7 @@ describe('earthquakeSearchEvents — offset paging (issue #19)', () => {
     await earthquakeSearchEvents.handler(input, ctx);
 
     const notice = getEnrichment(ctx).notice as string;
-    expect(notice).toContain('offset 90001');
-    expect(notice).toContain('last one');
+    expect(notice).toBe('No events at offset 90001. Lower offset, or omit it for the first page.');
   });
 });
 
@@ -671,12 +670,12 @@ describe('earthquakeSearchEvents — upstream 4xx reason reaches the caller (iss
 
   const usgsBody = `Error 400: Bad Request
 
-Bad starttime value "2026-13-45". Valid values are ISO-8601 timestamps.
+Bad starttime value "2026-01-01T00:00:00+25:00". Valid values are ISO-8601 timestamps.
 
 Usage details are available from https://earthquake.usgs.gov/fdsnws/event/1
 
 Request:
-/fdsnws/event/1/query?format=geojson&amp;starttime=2026-13-45
+/fdsnws/event/1/query?format=geojson&amp;starttime=2026-01-01T00:00:00+25:00
 
 Service version:
 2.7.0
@@ -685,7 +684,7 @@ Service version:
   const emscBody = `Error 400: Request was not properly specified: start or starttime used a bad format
 
 Request:
-http://ws2/query?format=json&start=2026-13-45
+http://ws2/query?format=json&start=2026-01-01T00:00:00+25:00
 
 Service version: v 2.2
 `;
@@ -705,12 +704,15 @@ Service version: v 2.2
     mockUsgsSearch.mockRejectedValue(upstreamError(400, usgsBody));
 
     const ctx = createMockContext({ errors: earthquakeSearchEvents.errors });
-    const input = earthquakeSearchEvents.input.parse({ start_time: '2026-13-45', limit: 5 });
+    const input = earthquakeSearchEvents.input.parse({
+      start_time: '2026-01-01T00:00:00+25:00',
+      limit: 5,
+    });
     const err = (await Promise.resolve(earthquakeSearchEvents.handler(input, ctx)).catch(
       (e) => e,
     )) as McpError;
 
-    expect(err.message).toContain('Bad starttime value "2026-13-45"');
+    expect(err.message).toContain('Bad starttime value "2026-01-01T00:00:00+25:00"');
     expect(err.message).toContain('ISO-8601');
     expect(err.message).toContain('USGS');
   });
@@ -719,7 +721,7 @@ Service version: v 2.2
     mockUsgsSearch.mockRejectedValue(upstreamError(400, usgsBody));
 
     const ctx = createMockContext({ errors: earthquakeSearchEvents.errors });
-    const input = earthquakeSearchEvents.input.parse({ start_time: '2026-13-45' });
+    const input = earthquakeSearchEvents.input.parse({ start_time: '2026-01-01T00:00:00+25:00' });
     const err = (await Promise.resolve(earthquakeSearchEvents.handler(input, ctx)).catch(
       (e) => e,
     )) as McpError;
@@ -733,7 +735,7 @@ Service version: v 2.2
     mockUsgsSearch.mockRejectedValue(upstreamError(400, usgsBody));
 
     const ctx = createMockContext({ errors: earthquakeSearchEvents.errors });
-    const input = earthquakeSearchEvents.input.parse({ start_time: '2026-13-45' });
+    const input = earthquakeSearchEvents.input.parse({ start_time: '2026-01-01T00:00:00+25:00' });
 
     await expect(earthquakeSearchEvents.handler(input, ctx)).rejects.toMatchObject({
       code: JsonRpcErrorCode.InvalidParams,
@@ -749,7 +751,10 @@ Service version: v 2.2
     mockEmscSearch.mockRejectedValue(upstreamError(400, emscBody));
 
     const ctx = createMockContext({ errors: earthquakeSearchEvents.errors });
-    const input = earthquakeSearchEvents.input.parse({ source: 'emsc', start_time: '2026-13-45' });
+    const input = earthquakeSearchEvents.input.parse({
+      source: 'emsc',
+      start_time: '2026-01-01T00:00:00+25:00',
+    });
     const err = (await Promise.resolve(earthquakeSearchEvents.handler(input, ctx)).catch(
       (e) => e,
     )) as McpError;
@@ -1221,8 +1226,7 @@ describe('earthquakeSearchEvents — an empty first page names the type value US
       offset: 21,
     });
 
-    const notice =
-      'No events at offset 21 — the previous page was the last one. Lower offset or broaden the filters.';
+    const notice = 'No events at offset 21. Lower offset, or omit it for the first page.';
     expect(result.structuredContent).toMatchObject({
       count: 0,
       queryEcho: { magnitude_type: 'Mww', offset: 21 },
@@ -1395,8 +1399,7 @@ describe('earthquakeSearchEvents — an empty first page names the type value US
       offset: 21,
     });
 
-    const notice =
-      'No events at offset 21 — the previous page was the last one. Lower offset or broaden the filters.';
+    const notice = 'No events at offset 21. Lower offset, or omit it for the first page.';
     expect(result.structuredContent).toMatchObject({
       count: 0,
       queryEcho: { magnitude_type: 'Mw', offset: 21 },

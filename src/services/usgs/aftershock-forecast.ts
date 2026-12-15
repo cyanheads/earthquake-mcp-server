@@ -6,18 +6,35 @@
 
 import { z } from '@cyanheads/mcp-ts-core';
 import { maybe } from './product-fields.js';
-import type { AftershockForecast } from './types.js';
+import { type AftershockForecast, MAX_RADIUS_KM } from './types.js';
 
-/**
- * The fields read from `forecast.json`; everything else (fractiles, bar charts,
- * model parameters and narrative text) is ignored. Times are epoch ms.
- */
+/** A published OAF circle must also fit the catalog's radius query. */
+const ForecastCircle = z
+  .object({
+    regionType: z.literal('circle'),
+    regionCenterLat: z.number().min(-90).max(90),
+    regionCenterLon: z.number().min(-180).max(180),
+    regionRadius: z.number().positive().max(MAX_RADIUS_KM),
+  })
+  .transform((parameters) => ({
+    latitude: parameters.regionCenterLat,
+    longitude: parameters.regionCenterLon,
+    radius_km: parameters.regionRadius,
+  }));
+
+/** Fields read from `forecast.json`. Times are epoch ms. */
 const RawForecastSchema = z.object({
   advisoryTimeFrame: z.string(),
   creationTime: z.number(),
   expireTime: z.number(),
   nextForecastTime: z.number().nullish(),
-  model: z.object({ name: z.string().nullish() }).nullish(),
+  model: z
+    .object({
+      name: z.string().nullish(),
+      // Other shapes and malformed circles leave the forecast usable.
+      parameters: ForecastCircle.optional().catch(undefined),
+    })
+    .nullish(),
   observations: z
     .array(z.object({ magnitude: z.number(), count: z.number().int().nonnegative() }))
     .nullish(),
@@ -56,6 +73,7 @@ export function projectAftershockForecast(json: string): AftershockForecast {
     ...maybe('model', raw.model?.name ?? undefined),
     ...maybe('next_update', raw.nextForecastTime == null ? undefined : iso(raw.nextForecastTime)),
     ...maybe('observed', raw.observations ?? undefined),
+    ...maybe('region', raw.model?.parameters),
     windows: raw.forecast.map((window) => ({
       label: window.label,
       start: iso(window.timeStart),

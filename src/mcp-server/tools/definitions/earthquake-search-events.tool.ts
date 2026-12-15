@@ -6,6 +6,7 @@
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 import { getServerConfig } from '@/config/server-config.js';
+import { reportDateChanges, resolveDateBounds } from '@/mcp-server/tools/fdsn-dates.js';
 import { upstreamRejection } from '@/mcp-server/tools/fdsn-error.js';
 import { clampLimit, limitSchema } from '@/mcp-server/tools/limit-clamp.js';
 import {
@@ -14,13 +15,13 @@ import {
   filterQueryEcho,
   ignoredUsgsFilters,
   invertedRange,
-  reportDateRollovers,
-  resolveDateBounds,
+  queryEchoFields,
 } from '@/mcp-server/tools/query-params.js';
 import {
   type EarthquakeEventOutput,
   EarthquakeEventSchema,
   formatEvent,
+  renderQueryEcho,
 } from '@/mcp-server/tools/schemas.js';
 import {
   emscMagnitudeCaseNotice,
@@ -30,12 +31,12 @@ import {
 } from '@/mcp-server/tools/vocabulary-notice.js';
 import { getEmscService } from '@/services/emsc/emsc-service.js';
 import { CALL_DEADLINE_MS } from '@/services/upstream-call.js';
-import type { EarthquakeQueryParams } from '@/services/usgs/types.js';
+import { type EarthquakeQueryParams, MAX_RADIUS_KM } from '@/services/usgs/types.js';
 import { getUsgsService, type UsgsService } from '@/services/usgs/usgs-service.js';
 
 function formatSearch(result: { source: string; count: number; events: EarthquakeEventOutput[] }) {
   const lines = [`**Source:** ${result.source.toUpperCase()} | **Count:** ${result.count}`, ''];
-  if (result.count === 0) lines.push('_No events matched the query._');
+  if (result.count === 0) lines.push('_No events on this page._');
   else for (const event of result.events) lines.push(...formatEvent(event), '');
   return [{ type: 'text' as const, text: lines.join('\n') }];
 }
@@ -45,12 +46,7 @@ const searchTrailer = {
     render: () =>
       '**Total match count unavailable:** the follow-up count query failed, so the total number of matches is unknown for this call. The returned events are unaffected.',
   },
-  queryEcho: {
-    render: (q: object | undefined) =>
-      `**Query echo:** ${Object.entries(q ?? {})
-        .map(([key, value]) => `${key}=${String(value)}`)
-        .join(' · ')}`,
-  },
+  queryEcho: { render: renderQueryEcho },
   ignoredFilters: {
     render: (f: string[] | undefined) =>
       `**Ignored filters (not supported by EMSC, not sent upstream):** ${(f ?? []).join(', ')} — these results are NOT constrained by the listed filters. Re-run with source=usgs to apply them.`,
@@ -67,7 +63,7 @@ export const earthquakeSearchEvents = tool('earthquake_search_events', {
   input: z.object({
     ...earthquakeFilterFields,
     radius_km: earthquakeFilterFields.radius_km.describe(
-      'Search radius in kilometers from the lat/lon point. 100 km covers a metro region; 500 km covers a large country. Max 20001.6, the ceiling USGS enforces. Converted to degrees for EMSC (1° ≈ 111.2 km).',
+      `Search radius in kilometers from the lat/lon point. 100 km covers a metro region; 500 km covers a large country. Max ${MAX_RADIUS_KM}, the ceiling USGS enforces. Converted to degrees for EMSC (1° ≈ 111.2 km).`,
     ),
     source: z
       .enum(['usgs', 'emsc'])
@@ -133,7 +129,7 @@ export const earthquakeSearchEvents = tool('earthquake_search_events', {
       .string()
       .optional()
       .describe(
-        'Reports rolled time bounds, a limit clamped to 1,000, empty or continued pages, and unlisted members of a USGS comma-separated event_type on a nonzero first page. On an empty first page, USGS may name unlisted type filters and EMSC may suggest "mw" for "mww" or a lowercase magnitude_type spelling. Absent when none applies.',
+        'Reports rolled timestamps and USGS fractional-second truncation, a limit clamped to 1,000, empty or continued pages, and unlisted members of a USGS comma-separated event_type on a nonzero first page. On an empty first page, USGS may name unlisted type filters and EMSC may suggest "mw" for "mww" or a lowercase magnitude_type spelling. Absent when none applies.',
       ),
     ignoredFilters: z
       .array(z.string().describe('Name of an input filter that was not applied.'))
@@ -143,73 +139,12 @@ export const earthquakeSearchEvents = tool('earthquake_search_events', {
       ),
     queryEcho: z
       .object({
-        start_time: z
-          .string()
-          .optional()
-          .describe('Applied start time; defaults to 30 days before end/now.'),
-        end_time: z
-          .string()
-          .optional()
-          .describe('Applied end time; absent means upstream current-time default.'),
-        min_magnitude: z.number().optional().describe('Applied minimum magnitude.'),
-        max_magnitude: z.number().optional().describe('Applied maximum magnitude.'),
-        latitude: z.number().optional().describe('Circle latitude, degrees.'),
-        longitude: z.number().optional().describe('Circle longitude, degrees.'),
-        radius_km: z
-          .number()
-          .optional()
-          .describe('Search radius in km sent upstream (converted to degrees for EMSC).'),
-        min_latitude: z
-          .number()
-          .optional()
-          .describe('Southern bounding-box edge sent upstream, in degrees.'),
-        max_latitude: z
-          .number()
-          .optional()
-          .describe('Northern bounding-box edge sent upstream, in degrees.'),
-        min_longitude: z
-          .number()
-          .optional()
-          .describe('Western bounding-box edge sent upstream, in degrees.'),
-        max_longitude: z
-          .number()
-          .optional()
-          .describe('Eastern bounding-box edge sent upstream, in degrees.'),
-        min_depth_km: z.number().optional().describe('Applied minimum depth, km.'),
-        max_depth_km: z.number().optional().describe('Applied maximum depth, km.'),
-        alert_level: z
-          .string()
-          .optional()
-          .describe('Applied minimum PAGER alert; absent for EMSC.'),
-        min_felt: z
-          .number()
-          .optional()
-          .describe('Applied minimum DYFI response count; absent for EMSC.'),
-        min_significance: z
-          .number()
-          .optional()
-          .describe('Applied minimum significance; absent for EMSC.'),
-        min_mmi: z
-          .number()
-          .optional()
-          .describe('Applied minimum ShakeMap intensity (MMI); absent for EMSC.'),
-        min_cdi: z
-          .number()
-          .optional()
-          .describe('Applied minimum DYFI community intensity (CDI); absent for EMSC.'),
-        event_type: z.string().optional().describe('Applied event type; absent for EMSC.'),
-        magnitude_type: z.string().optional().describe('Applied magnitude type.'),
-        product_type: z.string().optional().describe('Applied required product; USGS only.'),
-        review_status: z
-          .enum(['automatic', 'reviewed'])
-          .optional()
-          .describe('Applied review status; USGS only.'),
-        source: z.enum(['usgs', 'emsc']).describe('Data source queried.'),
+        ...queryEchoFields,
         limit: z.number().describe('Applied result limit sent upstream, after any clamp.'),
         offset: z
           .number()
           .optional()
-          .describe('1-based paging offset sent upstream. Absent when the first page was fetched.'),
+          .describe('1-based offset sent upstream, including an explicit 1. Absent when omitted.'),
         order_by: z.string().describe('Sort order sent upstream.'),
       })
       .optional()
@@ -221,6 +156,13 @@ export const earthquakeSearchEvents = tool('earthquake_search_events', {
   enrichmentTrailer: searchTrailer,
 
   errors: [
+    {
+      reason: 'invalid_date',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'An origin bound or update cutoff has an invalid date or time component.',
+      recovery:
+        'Use month 01–12, day 01–31, hour 00–24, minute 00–59 and second 00–60, e.g. 2026-03-01T00:00:00Z.',
+    },
     {
       reason: 'invalid_range',
       code: JsonRpcErrorCode.ValidationError,
@@ -272,7 +214,9 @@ export const earthquakeSearchEvents = tool('earthquake_search_events', {
   ],
 
   async handler(input, ctx) {
-    const dates = resolveDateBounds(input);
+    const dates = resolveDateBounds(input, input.source);
+    if (dates.invalidDate)
+      throw ctx.fail('invalid_date', dates.invalidDate, { ...ctx.recoveryFor('invalid_date') });
     const rangeError = invertedRange(input, dates);
     if (rangeError)
       throw ctx.fail('invalid_range', rangeError, { ...ctx.recoveryFor('invalid_range') });
@@ -339,7 +283,7 @@ export const earthquakeSearchEvents = tool('earthquake_search_events', {
       ...(input.offset != null ? { offset: input.offset } : {}),
       orderBy: input.order_by,
     };
-    const rolloverNotices = reportDateRollovers(dates.rollovers, ctx);
+    const dateNotices = reportDateChanges(dates.changes, ctx);
     // The call's budget, armed before the search's own: the vocabulary lookup gets what remains.
     const deadline = Date.now() + CALL_DEADLINE_MS;
 
@@ -426,7 +370,7 @@ export const earthquakeSearchEvents = tool('earthquake_search_events', {
       count === limit && (result.totalCount == null || nextOffset - 1 < result.totalCount);
     let pageNotice: string | undefined;
     if (count === 0 && offset > 1)
-      pageNotice = `No events at offset ${offset} — the previous page was the last one. Lower offset or broaden the filters.`;
+      pageNotice = `No events at offset ${offset}. Lower offset, or omit it for the first page.`;
     else if (count === 0) {
       const filterNotice =
         input.source === 'usgs'
@@ -455,7 +399,7 @@ export const earthquakeSearchEvents = tool('earthquake_search_events', {
       ...(truncated ? { truncated: true, nextOffset } : {}),
     });
     // Notice is last-wins, so send all applicable messages together.
-    const notice = [...rolloverNotices, clampNotice, eventTypeNotice, pageNotice]
+    const notice = [...dateNotices, clampNotice, eventTypeNotice, pageNotice]
       .filter(Boolean)
       .join(' ');
     if (notice) ctx.enrich.notice(notice);

@@ -223,6 +223,7 @@ describe('earthquakeFeedResource — params validation', () => {
     await expect(earthquakeFeedResource.handler(params, ctx)).rejects.toMatchObject({
       message: expect.stringContaining('Unknown magnitude tier'),
       code: JsonRpcErrorCode.ValidationError,
+      data: { magnitude_tier: '99.9', reason: 'invalid_magnitude_tier', retryable: false },
     });
   });
 
@@ -236,6 +237,7 @@ describe('earthquakeFeedResource — params validation', () => {
     await expect(earthquakeFeedResource.handler(params, ctx)).rejects.toMatchObject({
       message: expect.stringContaining('Unknown time window'),
       code: JsonRpcErrorCode.ValidationError,
+      data: { time_window: 'century', reason: 'invalid_time_window', retryable: false },
     });
   });
 

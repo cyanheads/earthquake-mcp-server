@@ -321,7 +321,7 @@ describe('formatEvent', () => {
     expect(text).not.toMatch(/ShakeMap MMI: /);
     expect(text).not.toMatch(/CDI: /);
     expect(text).not.toMatch(/Significance: /);
-    expect(text).not.toMatch(/Felt by /);
+    expect(text).not.toMatch(/DYFI reports: /);
     expect(text).toContain('**Impact:** Not reported:');
   });
 });
@@ -339,9 +339,15 @@ describe('formatEvent — null impact fields reach content[] (issue #17)', () =>
 
   it('keeps reported impact values alongside the not-reported list', () => {
     const text = formatEvent({ ...fullEvent, cdi: null, mmi: null }).join('\n');
-    expect(text).toContain('Felt by 18000 (DYFI)');
+    expect(text).toContain('DYFI reports: 18000');
     expect(text).toContain('Significance: 1539');
     expect(text).toContain('Not reported: ShakeMap MMI, CDI');
+  });
+
+  it('distinguishes zero DYFI reports from an unreported count', () => {
+    const text = formatEvent({ ...fullEvent, felt: 0 }).join('\n');
+    expect(text).toContain('DYFI reports: 0');
+    expect(text).not.toContain('Not reported:');
   });
 
   it('renders an explicit not-published state for a null status', () => {
@@ -845,6 +851,7 @@ describe('EarthquakeDetailSchema & include schemas — dyfi_places and PAGER ver
     expect(
       DyfiPlacesSchema.safeParse({
         place_count: 1,
+        response_count: 2,
         places: [
           {
             place: 'San Juan, PR 00926',
@@ -862,6 +869,7 @@ describe('EarthquakeDetailSchema & include schemas — dyfi_places and PAGER ver
     expect(
       DyfiPlacesSchema.safeParse({
         place_count: 1,
+        response_count: 2,
         places: [
           {
             place: 'Bad suspect',
@@ -898,6 +906,7 @@ describe('EarthquakeDetailSchema & include schemas — dyfi_places and PAGER ver
     const tableText = formatEventIncludes({
       dyfi_places: {
         place_count: 2,
+        response_count: 3,
         places: [
           {
             place: 'A|B',
@@ -924,7 +933,9 @@ describe('EarthquakeDetailSchema & include schemas — dyfi_places and PAGER ver
         { version_updated: '2026-08-10T13:23:23.447Z', alert_level: 'orange' },
       ],
     }).join('\n');
-    expect(tableText).toContain('### DYFI intensities by place (2, highest CDI first)');
+    expect(tableText).toContain(
+      '### DYFI intensities by place (places: 2, reports: 3, highest CDI first)',
+    );
     expect(tableText).toContain('| A\\|B | 7.9 | 1 | 29 | 7.73 | -80.54 | 0.33 | true |');
     expect(tableText).toContain('| San Juan, PR 00926 | 4.7 | 2 | 1988 | 18.3469 | -66.06 |  |  |');
     expect(tableText).toContain('### PAGER version history (2, oldest first)');
@@ -934,6 +945,7 @@ describe('EarthquakeDetailSchema & include schemas — dyfi_places and PAGER ver
     const jsonFallback = formatEventIncludes({
       dyfi_places: {
         place_count: 1,
+        response_count: 1,
         places: [
           {
             place: 'Line 1\nLine 2',

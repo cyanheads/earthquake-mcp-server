@@ -5,6 +5,7 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
+import { reportDateChanges, resolveDateBounds } from '@/mcp-server/tools/fdsn-dates.js';
 import { upstreamRejection } from '@/mcp-server/tools/fdsn-error.js';
 import {
   buildQueryParams,
@@ -12,9 +13,9 @@ import {
   filterQueryEcho,
   ignoredUsgsFilters,
   invertedRange,
-  reportDateRollovers,
-  resolveDateBounds,
+  queryEchoFields,
 } from '@/mcp-server/tools/query-params.js';
+import { renderQueryEcho } from '@/mcp-server/tools/schemas.js';
 import {
   emscMagnitudeCaseNotice,
   renderNotice,
@@ -75,70 +76,7 @@ export const earthquakeCountEvents = tool('earthquake_count_events', {
   // Populated via ctx.enrich(...) so it reaches structuredContent and content[].
   enrichment: {
     queryEcho: z
-      .object({
-        start_time: z
-          .string()
-          .optional()
-          .describe('Applied start time; defaults to 30 days before end/now.'),
-        end_time: z
-          .string()
-          .optional()
-          .describe('Applied end time; absent means upstream current-time default.'),
-        min_magnitude: z.number().optional().describe('Applied minimum magnitude.'),
-        max_magnitude: z.number().optional().describe('Applied maximum magnitude.'),
-        latitude: z.number().optional().describe('Circle latitude, degrees.'),
-        longitude: z.number().optional().describe('Circle longitude, degrees.'),
-        radius_km: z
-          .number()
-          .optional()
-          .describe('Search radius in km sent upstream (converted to degrees for EMSC).'),
-        min_latitude: z
-          .number()
-          .optional()
-          .describe('Southern bounding-box edge sent upstream, in degrees.'),
-        max_latitude: z
-          .number()
-          .optional()
-          .describe('Northern bounding-box edge sent upstream, in degrees.'),
-        min_longitude: z
-          .number()
-          .optional()
-          .describe('Western bounding-box edge sent upstream, in degrees.'),
-        max_longitude: z
-          .number()
-          .optional()
-          .describe('Eastern bounding-box edge sent upstream, in degrees.'),
-        min_depth_km: z.number().optional().describe('Applied minimum depth, km.'),
-        max_depth_km: z.number().optional().describe('Applied maximum depth, km.'),
-        alert_level: z
-          .string()
-          .optional()
-          .describe('Applied minimum PAGER alert; absent for EMSC.'),
-        min_felt: z
-          .number()
-          .optional()
-          .describe('Applied minimum DYFI response count; absent for EMSC.'),
-        min_significance: z
-          .number()
-          .optional()
-          .describe('Applied minimum significance; absent for EMSC.'),
-        min_mmi: z
-          .number()
-          .optional()
-          .describe('Applied minimum ShakeMap intensity (MMI); absent for EMSC.'),
-        min_cdi: z
-          .number()
-          .optional()
-          .describe('Applied minimum DYFI community intensity (CDI); absent for EMSC.'),
-        event_type: z.string().optional().describe('Applied event type; absent for EMSC.'),
-        magnitude_type: z.string().optional().describe('Applied magnitude type.'),
-        product_type: z.string().optional().describe('Applied required product; USGS only.'),
-        review_status: z
-          .enum(['automatic', 'reviewed'])
-          .optional()
-          .describe('Applied review status; USGS only.'),
-        source: z.enum(['usgs', 'emsc']).describe('Data source queried.'),
-      })
+      .object(queryEchoFields)
       .optional()
       .describe(
         'Echo of the effective parameters the count covers, including server-resolved defaults. ' +
@@ -157,17 +95,12 @@ export const earthquakeCountEvents = tool('earthquake_count_events', {
       .string()
       .optional()
       .describe(
-        'Reports rolled time bounds. On a count of zero, names supplied event_type, magnitude_type, or product_type values USGS does not list, with likely matches, or for EMSC suggests "mw" for "mww" or a lowercase magnitude_type spelling. On a nonzero USGS count, names any unlisted members of a comma-separated event_type. Absent when none applies.',
+        'Reports rolled timestamps and USGS fractional-second truncation. On a count of zero, names supplied event_type, magnitude_type, or product_type values USGS does not list, with likely matches, or for EMSC suggests "mw" for "mww" or a lowercase magnitude_type spelling. On a nonzero USGS count, names any unlisted members of a comma-separated event_type. Absent when none applies.',
       ),
   },
 
   enrichmentTrailer: {
-    queryEcho: {
-      render: (q) =>
-        `**Query echo:** ${Object.entries(q ?? {})
-          .map(([key, value]) => `${key}=${String(value)}`)
-          .join(' · ')}`,
-    },
+    queryEcho: { render: renderQueryEcho },
     ignoredFilters: {
       render: (f) =>
         `**Ignored filters (not supported by EMSC, not sent upstream):** ${(f ?? []).join(', ')} — ` +
@@ -177,6 +110,13 @@ export const earthquakeCountEvents = tool('earthquake_count_events', {
   },
 
   errors: [
+    {
+      reason: 'invalid_date',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'An origin bound or update cutoff has an invalid date or time component.',
+      recovery:
+        'Use month 01–12, day 01–31, hour 00–24, minute 00–59 and second 00–60, e.g. 2026-03-01T00:00:00Z.',
+    },
     {
       reason: 'invalid_range',
       code: JsonRpcErrorCode.ValidationError,
@@ -234,7 +174,9 @@ export const earthquakeCountEvents = tool('earthquake_count_events', {
   ],
 
   async handler(input, ctx) {
-    const dates = resolveDateBounds(input);
+    const dates = resolveDateBounds(input, input.source);
+    if (dates.invalidDate)
+      throw ctx.fail('invalid_date', dates.invalidDate, { ...ctx.recoveryFor('invalid_date') });
     const rangeError = invertedRange(input, dates);
     if (rangeError)
       throw ctx.fail('invalid_range', rangeError, { ...ctx.recoveryFor('invalid_range') });
@@ -287,7 +229,7 @@ export const earthquakeCountEvents = tool('earthquake_count_events', {
 
     // Shared builder applies the documented 30-day start-time default server-side
     const params: EarthquakeQueryParams = buildQueryParams(input, dates);
-    const rolloverNotices = reportDateRollovers(dates.rollovers, ctx);
+    const dateNotices = reportDateChanges(dates.changes, ctx);
     // The call's budget, armed before the count's own: the vocabulary lookup gets what remains.
     const deadline = Date.now() + CALL_DEADLINE_MS;
 
@@ -377,7 +319,7 @@ export const earthquakeCountEvents = tool('earthquake_count_events', {
         : input.source === 'usgs'
           ? await unlistedEventTypeListNotice(params.eventType, ctx, deadline)
           : undefined;
-    const notice = [...rolloverNotices, vocabularyNotice].filter(Boolean).join(' ');
+    const notice = [...dateNotices, vocabularyNotice].filter(Boolean).join(' ');
     if (notice) ctx.enrich.notice(notice);
 
     return {

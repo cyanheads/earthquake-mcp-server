@@ -5,7 +5,7 @@
  */
 
 import type { Context } from '@cyanheads/mcp-ts-core';
-import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
+import { literalFilterText } from '@/mcp-server/tools/schemas.js';
 import type { EarthquakeQueryParams, UsgsVocabulary } from '@/services/usgs/types.js';
 import { getUsgsService } from '@/services/usgs/usgs-service.js';
 
@@ -136,5 +136,5 @@ export function emscMagnitudeCaseNotice(magnitudeType: string | undefined): stri
 
 /** Escape caller-supplied text when rendering a raw notice as a content[] blockquote. */
 export function renderNotice(notice: string): string {
-  return `> ${escapeMarkdownInline(notice)}`;
+  return `> ${literalFilterText(notice)}`;
 }

@@ -382,14 +382,13 @@ describe('earthquakeSearchEvents — upstream rejection contracts (issue #27)', 
     mockUsgsSearch.mockRejectedValue(
       await upstream(
         400,
-        'Error 400: Bad Request\n\nBad starttime value "2026-13-45". Valid values are ISO-8601 timestamps.\n\nRequest:\n/query',
+        'Error 400: Bad Request\n\nBad starttime value "2026-01-01T00:00:00+25:00". Valid values are ISO-8601 timestamps.\n\nRequest:\n/query',
       ),
     );
 
-    // Digit-shaped but calendar-invalid: clears the local FDSN-timestamp pattern, so the
-    // upstream is what rejects it — which is the path under test.
+    // An unsupported offset still reaches upstream validation.
     const ctx = createMockContext({ errors: earthquakeSearchEvents.errors });
-    const input = earthquakeSearchEvents.input.parse({ start_time: '2026-13-45' });
+    const input = earthquakeSearchEvents.input.parse({ start_time: '2026-01-01T00:00:00+25:00' });
     const err = (await Promise.resolve(earthquakeSearchEvents.handler(input, ctx)).catch(
       (e) => e,
     )) as {

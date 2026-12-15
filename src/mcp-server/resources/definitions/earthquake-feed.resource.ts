@@ -4,7 +4,7 @@
  */
 
 import { resource, z } from '@cyanheads/mcp-ts-core';
-import { JsonRpcErrorCode, McpError, validationError } from '@cyanheads/mcp-ts-core/errors';
+import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 import { EarthquakeEventSchema } from '@/mcp-server/tools/schemas.js';
 import { feedSnapshots } from '@/services/feed-snapshots.js';
 import { getUsgsService } from '@/services/usgs/usgs-service.js';
@@ -84,6 +84,20 @@ export const earthquakeFeedResource = resource('earthquake://feed/{magnitude_tie
 
   errors: [
     {
+      reason: 'invalid_magnitude_tier',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'The feed URI specifies an unknown magnitude tier.',
+      retryable: false,
+      recovery: `Choose a magnitude tier from ${VALID_TIERS.join(', ')}.`,
+    },
+    {
+      reason: 'invalid_time_window',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'The feed URI specifies an unknown time window.',
+      retryable: false,
+      recovery: `Choose a time window from ${VALID_WINDOWS.join(', ')}.`,
+    },
+    {
       reason: 'feed_unavailable',
       code: JsonRpcErrorCode.ServiceUnavailable,
       when: 'USGS returns a 5xx, serves HTML or an unreadable body, or is unreachable.',
@@ -122,13 +136,15 @@ export const earthquakeFeedResource = resource('earthquake://feed/{magnitude_tie
 
   async handler(params, ctx) {
     if (!isTier(params.magnitude_tier)) {
-      throw validationError(
+      throw ctx.fail(
+        'invalid_magnitude_tier',
         `Unknown magnitude tier "${params.magnitude_tier}". Valid tiers: ${VALID_TIERS.join(', ')}.`,
         { magnitude_tier: params.magnitude_tier },
       );
     }
     if (!isWindow(params.time_window)) {
-      throw validationError(
+      throw ctx.fail(
+        'invalid_time_window',
         `Unknown time window "${params.time_window}". Valid windows: ${VALID_WINDOWS.join(', ')}.`,
         { time_window: params.time_window },
       );
