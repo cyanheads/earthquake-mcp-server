@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.5.5](changelog/0.5.x/0.5.5.md) — 2026-12-15
+
+Search and count can filter events by catalog update time. Each USGS aftershock forecast revision can supply its own search circle.
+
 ## [0.5.4](changelog/0.5.x/0.5.4.md) — 2026-12-10
 
 Compare USGS aftershock forecast revisions and see when the products behind an earthquake's details were updated.
