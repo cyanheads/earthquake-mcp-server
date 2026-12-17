@@ -1,0 +1,185 @@
+{
+  "type": "Feature",
+  "properties": {
+    "mag": 7.5,
+    "place": "20 km W of Catia La Mar, Venezuela",
+    "time": 1782338704053,
+    "updated": 1797434950515,
+    "tz": null,
+    "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us6000t7zp",
+    "felt": 976,
+    "cdi": 8.9,
+    "mmi": 9.056,
+    "alert": "red",
+    "status": "reviewed",
+    "tsunami": 0,
+    "sig": 2869,
+    "net": "us",
+    "code": "6000t7zp",
+    "ids": ",us6000t7zp,",
+    "sources": ",us,",
+    "types": ",dyfi,event-sequence,finite-fault,general-header,general-text,ground-failure,impact-text,losspager,moment-tensor,oaf,origin,phase-data,shakemap,",
+    "nst": 64,
+    "dmin": 0.422,
+    "rms": 0.63,
+    "gap": 39,
+    "magType": "mww",
+    "type": "earthquake",
+    "title": "M 7.5 - 20 km W of Catia La Mar, Venezuela",
+    "products": {
+      "general-header": [
+        {
+          "indexid": 28419140,
+          "indexTime": 1785265362926,
+          "id": "urn:usgs-product:admin:general-header:us6000t7zp-1782344161370:1785265358148",
+          "type": "general-header",
+          "code": "us6000t7zp-1782344161370",
+          "source": "admin",
+          "updateTime": 1785265358148,
+          "status": "UPDATE",
+          "properties": {
+            "eventsource": "us",
+            "eventsourcecode": "6000t7zp",
+            "pdl-client-version": "Version 3.5.4 2026-01-22",
+            "review-status": "Reviewed",
+            "senderemail": "pearle@usgs.gov"
+          },
+          "preferredWeight": 1,
+          "contents": {
+            "": {
+              "contentType": "1",
+              "lastModified": 1785265358000,
+              "length": 576,
+              "bytes": "<p class=\"alert info\">\n\n \n\nThe location of the mainshock was updated to include more data and refined analysis on 7/28/2026 UTC. The true location uncertainty is likely greater than the <a href=\"https://earthquake.usgs.gov/earthquakes/eventpage/us6000t7zp/origin/detail\"> calculated 6 km </a> because the initial arrivals are obscured by a foreshock.\n\nThis earthquake was the second event in a doublet. A <a href=\"https://earthquake.usgs.gov/earthquakes/eventpage/us6000t7zc/executive \">magnitude 7.2 foreshock</a> occurred 30 seconds before this magnitude 7.5 mainshock.\n</p>",
+              "sha256": "N5nKPtrRHJ2FiQu19CUt6yTbphiXeBlx4EGvZQUsRac="
+            }
+          }
+        }
+      ],
+      "general-text": [
+        {
+          "indexid": 28520668,
+          "indexTime": 1787679793088,
+          "id": "urn:usgs-product:admin:general-text:us6000t7zp-1782344954468:1787679788763",
+          "type": "general-text",
+          "code": "us6000t7zp-1782344954468",
+          "source": "admin",
+          "updateTime": 1787679788763,
+          "status": "UPDATE",
+          "properties": {
+            "eventsource": "us",
+            "eventsourcecode": "6000t7zp",
+            "pdl-client-version": "Version 3.5.4 2026-01-22",
+            "review-status": "Reviewed",
+            "senderemail": "benz@usgs.gov"
+          },
+          "preferredWeight": 1,
+          "contents": {
+            "": {
+              "contentType": "1",
+              "lastModified": 1787679788000,
+              "length": 5069,
+              "bytes": "<h2>Key Points (updated August 7, 2026, 20:24 UTC)</h2> \n<ul> \n<li>A magnitude 7.5 earthquake occurred in northern Venezuela, west of Caracas. This earthquake is the mainshock in a double event, following a magnitude 7.2 earthquake by 32 seconds.</li> \n \n<li>The USGS <a href=\"https://earthquake.usgs.gov/earthquakes/eventpage/us6000t7zp/pager \">assesses</a> that high casualties and damage are probable, and that the disaster is likely widespread.</li> \n \n<li> <a href=\"https://earthquake.usgs.gov/earthquakes/eventpage/us6000t7zp/oaf/overview \">Aftershocks</a>, some potentially with strong shaking, may follow this earthquake.</li> \n \n<li>If you experienced this earthquake, please tell us about it with the <a href=\"https://earthquake.usgs.gov/earthquakes/eventpage/us6000t7zp/tellus\">Did You Feel It?</a> survey.</li> \n</ul> \n \n<h2>StoryMap on the Seismotectonics of the Caribbean</h2>\n<p>\nA geonarrative on the seismotectonic framework of the Caribbean. The Caribbean plate boundary is defined by active faults and associated large earthquakes, as well as other associated tectonic hazards, including volcanic activity. Within the geonarrative is an overview of 2026 M 7.2 and 7.5 Venezuela earthquakes. </p> \n<a href=\"https://geonarrative.usgs.gov/earthquakes/Caribbean/\" target=\"_blank\">Seismotectonics of the Caribbean</a>\n</p>\n\n<h2>Remote Sensing Geodesy</h2>\n<p>\nPreliminary geodetic remote sensing analysis - including InSAR, and radar and optical surface offsets - can be accessed <a href=\"https://apps.usgs.gov/earthquakes/response/venezuela/\" target=\"_blank\">HERE</a>. These results will be updated periodically.\n</p>\n\n\n<h2>Landslide Response</h2>\n<p>\n<a\nhref=\"https://www.usgs.gov/programs/landslide-hazards/science/2026-venezuela-sequence-earthquake-triggered-landslide-hazards\">2026 Venezuela Earthquake Sequence-Triggered Landslide Hazards</a> - An event summary of landslides resulting from the June 2026 earthquake sequence in northern Venezuela.\n</p>\n\n<h2>Tectonic Summary</h2>  <p> \nThe June 24, 2026, M 7.5 earthquake southeast of Yumare, Venezuela, occurred as a result of shallow strike-slip faulting near plate boundary between the Caribbean and South American plates. At the location of the earthquake, the Caribbean plate moves eastward relative to South America at a rate of about 20 mm/yr. This movement is primarily accommodated by a major system of right-lateral strike-slip faults traversing northern Venezuela – the San Sebastian fault system along Venezuela’s northern coast (17 mm/yr), and the Bocono fault system extending westward from the epicenter into interior Venezuela (12 mm/yr). The earthquake's location, shallow depth (10.0 km), and right-lateral strike-slip mechanism are consistent with rupture primarily along this plate boundary system along the San Sebastian fault system, which extends along the northern coast of Venezuela.\n</p><p> \nThis event was the mainshock of a severe seismic doublet sequence, occurring just 39 seconds after an M 7.2 foreshock. A doublet sequence – defined as two earthquakes of similar magnitude that occur close in time and proximity - likely indicates a complex, rupture-interaction process.\n</p><p> \nWhile commonly plotted as points on maps, earthquakes of this size are more appropriately described as slip over a larger fault area. The finite fault rupture model of this strike-slip earthquake indicates that the June 24, 2026, earthquake ruptured a fault approximately 175 km long by 20 km wide. Preliminary seismic and satellite analyses indicate that this earthquake ruptured unilaterally to the east from its on-shore epicenter along the Venezuela coast. The epicenter and finite fault models are consistent with the earthquake having started within either the eastern Bocono fault system or western San Sebastian fault system, then propagating offshore onto the San Sebastian fault where rupture propagated as far east as Caracas and La Guaira.\n</p><p> \nNorthern Venezuela has a history of large, damaging earthquakes. However, in the immediate 250 km vicinity of these June 24, 2026, earthquakes, there have only been seven M6 and larger earthquakes in the past century. The region recently experienced a doublet in September 2025 consisting of an M 6.2 and an M 6.3 earthquake WSW of the 2026 event; the 2025 sequence caused at least one fatality, over 110 injuries, and extensive structural damage across Zulia and Lara. In September 2009, an M 6.4 earthquake to the ENE injured 18 people and damaged buildings near Morón, and an M 6.0 event in 1989 caused slight damage in the Valencia area. Farther west, an M 6.1 earthquake struck the region in April 1975. The most devastating modern earthquake in the surrounding area was the July 1967 M 6.6 Caracas earthquake, centered approximately 131 km to the east, which caused around 240 fatalities, hundreds of injuries, the collapse of multiple high-rise apartment buildings, and widespread destruction. In broader Venezuela, there have been five M 7+ earthquakes in northern Venezuela or near the coast since 1900.\n</p>\n",
+              "sha256": "Lz3pr/hOLK2X0+gFRyAeEAaNlWHcV72rKNBIGyHwrd4="
+            }
+          }
+        }
+      ],
+      "impact-text": [
+        {
+          "indexid": 28558360,
+          "indexTime": 1788536561786,
+          "id": "urn:usgs-product:us:impact-text:us6000t7zp:1788536450040",
+          "type": "impact-text",
+          "code": "us6000t7zp",
+          "source": "us",
+          "updateTime": 1788536450040,
+          "status": "UPDATE",
+          "properties": {
+            "eventParametersPublicID": "quakeml:us.anss.org/eventparameters/6000t7zp/1788536453",
+            "eventsource": "us",
+            "eventsourcecode": "6000t7zp",
+            "pdl-client-version": "Version 3.5.4 2026-01-22"
+          },
+          "preferredWeight": 8,
+          "contents": {
+            "": {
+              "contentType": "text/plain",
+              "lastModified": 1788536450000,
+              "length": 627,
+              "bytes": "As of August 24, 2026, at least 6,500 people killed and 226,696 injured; an estimated 50,000 people missing; extensive damage to infrastructure and 59,000 buildings damaged or destroyed based on satellite imagery across 7 states, including the worst affected state of La Guaira where 80% of buildings collapsed. Damage estimated at 37 billion US dollars. Coastal uplift of 20 ft was observed at Galfa Point, Trinidad & Tobago. A tsunami was generated with maximum recorded wave heights of 4 cm on Isla de Mona and at Puerto Yabucoa and 2 cm on Isla de Vieques, Puerto Rico, U. S. Territory; 2 cm at Fort-de-France, Martinique.\n",
+              "sha256": "d3Rr19GNWa6I8I6tJOzl4NTqUl2EaeiyZ22YppXt/0w="
+            }
+          }
+        }
+      ],
+      "origin": [
+        {
+          "indexid": 28558358,
+          "indexTime": 1788536559860,
+          "id": "urn:usgs-product:us:origin:us6000t7zp:1788536450040",
+          "type": "origin",
+          "code": "us6000t7zp",
+          "source": "us",
+          "updateTime": 1788536450040,
+          "status": "UPDATE",
+          "properties": {
+            "azimuthal-gap": "39",
+            "depth": "10",
+            "depth-type": "operator assigned",
+            "error-ellipse-azimuth": "198",
+            "error-ellipse-intermediate": "6470",
+            "error-ellipse-major": "14797",
+            "error-ellipse-minor": "2833",
+            "error-ellipse-plunge": "1",
+            "error-ellipse-rotation": "88",
+            "evaluation-status": "reviewed",
+            "event-type": "earthquake",
+            "eventParametersPublicID": "quakeml:us.anss.org/eventparameters/6000t7zp/1788536453",
+            "eventsource": "us",
+            "eventsourcecode": "6000t7zp",
+            "eventtime": "2026-06-24T22:05:04.053Z",
+            "eventtime-error": "1.28",
+            "horizontal-error": "6.43",
+            "latitude": "10.5955",
+            "latitude-error": "0.0837",
+            "longitude": "-67.2205",
+            "longitude-error": "0.0468",
+            "magnitude": "7.5",
+            "magnitude-error": "0.036",
+            "magnitude-num-stations-used": "75",
+            "magnitude-source": "us",
+            "magnitude-type": "mww",
+            "minimum-distance": "0.422",
+            "num-phases-used": "64",
+            "num-stations-used": "64",
+            "origin-source": "us",
+            "pdl-client-version": "Version 3.5.4 2026-01-22",
+            "quakeml-magnitude-publicid": "quakeml:us.anss.org/magnitude/6000t7zp/mww",
+            "quakeml-origin-publicid": "quakeml:us.anss.org/origin/6000t7zp",
+            "quakeml-publicid": "quakeml:us.anss.org/event/6000t7zp",
+            "review-status": "reviewed",
+            "standard-error": "0.63",
+            "title": "20 km W of Catia La Mar, Venezuela",
+            "vertical-error": "1.886"
+          },
+          "preferredWeight": 158,
+          "contents": {
+            "quakeml.xml": {
+              "contentType": "application/xml",
+              "lastModified": 1788536450000,
+              "length": 3819,
+              "url": "https://earthquake.usgs.gov/product/origin/us6000t7zp/us/1788536450040/quakeml.xml",
+              "sha256": "jAi+5qYr1DtnO6P71MgVBjPdlhwu01r9OXM+vl7RIA0="
+            }
+          }
+        }
+      ]
+    }
+  },
+  "geometry": {
+    "type": "Point",
+    "coordinates": [-67.2205, 10.5955, 10]
+  },
+  "id": "us6000t7zp"
+}

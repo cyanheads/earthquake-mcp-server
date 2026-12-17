@@ -29,10 +29,15 @@ import {
 } from '../upstream-call.js';
 import { deletedEventError } from './deleted-event.js';
 import { parseEventId } from './event-id.js';
-import { loadEventIncludes, normalizeIncludeGroups } from './event-includes.js';
+import {
+  loadEventIncludes,
+  normalizeIncludeGroups,
+  originLocationQuality,
+} from './event-includes.js';
 import { projectMomentTensor } from './moment-tensor.js';
 import { maybe, num, productUpdateTimeIso } from './product-fields.js';
 import { shakeMapMaxima } from './shakemap-maxima.js';
+import { projectObservedImpact, projectTexts } from './text-products.js';
 import type {
   EarthquakeEvent,
   EarthquakeEventDetail,
@@ -148,8 +153,9 @@ function normalizeUsgsFeature(f: UsgsFeature): EarthquakeEvent {
     depth_km: depth,
     felt: p.felt ?? null,
     cdi: p.cdi ?? null,
-    // USGS publishes 0 when the ShakeMap computed no maximum intensity (its `maxmmi` is
-    // "nan"); the Modified Mercalli scale starts at I, so 0 is no intensity at all.
+    // `mmi` is the ShakeMap's `maxmmi`, the strongest intensity it modeled on land. USGS
+    // publishes 0 when no land cell has one (`maxmmi` "nan"), even when offshore cells do;
+    // the Modified Mercalli scale starts at I, so 0 is no intensity on land at all.
     mmi: p.mmi === 0 ? null : (p.mmi ?? null),
     alert,
     tsunami: p.tsunami ?? null,
@@ -251,6 +257,37 @@ function projectGroundFailureHazard(
 }
 
 /**
+ * Project one `finite-fault` product. `model-length` × `model-width` is segment 1's model
+ * plane: the grid USGS inverted over, larger than the area that slipped. Each of the
+ * `segments` segments carries its own published strike, dip, and size; a segment keeps its
+ * place in USGS order even when it publishes no value, and a count that is not a positive
+ * integer yields no segments.
+ */
+function projectFiniteFaultModel(product: UsgsProduct<UsgsFiniteFaultProperties>) {
+  const props = product.properties;
+  const count = num(props?.segments);
+  const segments =
+    count !== undefined && Number.isSafeInteger(count) && count > 0
+      ? Array.from({ length: count }, (_, index) => {
+          const n = index + 1;
+          return {
+            ...maybe('strike', num(props?.[`segment-${n}-strike`])),
+            ...maybe('dip', num(props?.[`segment-${n}-dip`])),
+            ...maybe('length_km', num(props?.[`subfault-${n}-length`])),
+            ...maybe('width_km', num(props?.[`subfault-${n}-width`])),
+          };
+        })
+      : undefined;
+  return {
+    ...maybe('plane_length_km', num(props?.['model-length'])),
+    ...maybe('plane_width_km', num(props?.['model-width'])),
+    ...maybe('segments', segments),
+    ...maybe('model_url', contentUrl(product, 'FFM.geojson', 'basic_inversion.param')),
+    ...maybe('version_updated', productUpdateTimeIso(product.updateTime)),
+  };
+}
+
+/**
  * Project the `products` blob USGS attaches to a single-event response into flat,
  * named fields. Groups the event does not carry are omitted, never nulled — a bare
  * automatic event usually has only `origin` and `phase-data`. Nothing here costs a
@@ -264,7 +301,8 @@ function projectDetail(
   const pager = products.losspager?.[0] as UsgsProduct<UsgsLossPagerProperties> | undefined;
   const shakemap = products.shakemap?.[0] as UsgsProduct<UsgsShakeMapProperties> | undefined;
   const dyfi = products.dyfi?.[0] as UsgsProduct<UsgsDyfiProperties> | undefined;
-  const fault = products['finite-fault']?.[0] as UsgsProduct<UsgsFiniteFaultProperties> | undefined;
+  const [fault, ...otherFaults] = (products['finite-fault'] ??
+    []) as UsgsProduct<UsgsFiniteFaultProperties>[];
   const failure = products['ground-failure']?.[0] as
     | UsgsProduct<UsgsGroundFailureProperties>
     | undefined;
@@ -333,8 +371,11 @@ function projectDetail(
       group({
         ...maybe('azimuthal_gap_deg', num(originProps?.['azimuthal-gap'])),
         ...maybe('num_stations_used', num(originProps?.['num-stations-used'])),
-        ...maybe('horizontal_error_km', num(originProps?.['horizontal-error'])),
-        ...maybe('depth_error_km', num(originProps?.['vertical-error'])),
+        ...maybe(
+          'horizontal_error_km',
+          origin && originLocationQuality(origin, 'horizontal-error'),
+        ),
+        ...maybe('depth_error_km', origin && originLocationQuality(origin, 'vertical-error')),
         ...maybe('depth_type', originProps?.['depth-type']),
         ...maybe('review_status', originProps?.['review-status']),
         ...maybe('version_updated', productUpdateTimeIso(origin?.updateTime)),
@@ -343,12 +384,20 @@ function projectDetail(
     ...maybe(
       'finite_fault',
       group({
-        ...maybe('rupture_length_km', num(fault?.properties?.['model-length'])),
-        ...maybe('rupture_width_km', num(fault?.properties?.['model-width'])),
-        ...maybe('model_url', contentUrl(fault, 'FFM.geojson', 'basic_inversion.param')),
-        ...maybe('version_updated', productUpdateTimeIso(fault?.updateTime)),
+        ...(fault && projectFiniteFaultModel(fault)),
+        ...maybe(
+          'other_models',
+          otherFaults.length > 0
+            ? otherFaults.map((product) => ({
+                ...maybe('code', product.code),
+                ...projectFiniteFaultModel(product),
+              }))
+            : undefined,
+        ),
       }),
     ),
+    ...maybe('notices', group(projectTexts(products['general-header']))),
+    ...maybe('observed_impact', projectObservedImpact(products['impact-text'])),
   });
 }
 
@@ -508,9 +557,9 @@ export class UsgsService {
    * request. `detail` is absent when the event carries no projectable product.
    *
    * `include` opts into product groups (see `loadEventIncludes`); every group but
-   * `origins` costs requests. One 50-second deadline covers the
-   * event request and every product request, retries included. A product failure
-   * degrades its groups and never fails the lookup; cancellation propagates.
+   * `origins`, `moment_tensors`, and `summary` costs requests. One 50-second deadline
+   * covers the event request and every product request, retries included. A product
+   * failure degrades its groups and never fails the lookup; cancellation propagates.
    */
   async getEvent(
     eventId: string,

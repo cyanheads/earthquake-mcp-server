@@ -148,7 +148,7 @@ export const earthquakeFilterFields = {
     .max(12)
     .optional()
     .describe(
-      'Minimum ShakeMap intensity on the Modified Mercalli scale (1–12): the strongest shaking USGS modeled for the event, e.g. 7 for very strong shaking. Finds shaking a magnitude floor or alert_level misses. An event without a ShakeMap never matches; product_type "shakemap" requires one at any intensity. Only available from USGS.',
+      'Minimum ShakeMap intensity on the Modified Mercalli scale (1–12): the strongest shaking USGS modeled on land for the event, e.g. 7 for very strong shaking; shaking offshore can be stronger and is not matched. Finds shaking a magnitude floor or alert_level misses. An event without a ShakeMap, or whose ShakeMap has no intensity on land, never matches; product_type "shakemap" requires one at any intensity. Only available from USGS.',
     ),
   min_cdi: z
     .number()
@@ -334,7 +334,7 @@ export const queryEchoFields = {
   min_mmi: z
     .number()
     .optional()
-    .describe('Applied minimum ShakeMap intensity (MMI); absent for EMSC.'),
+    .describe('Applied minimum ShakeMap intensity on land (MMI); absent for EMSC.'),
   min_cdi: z
     .number()
     .optional()

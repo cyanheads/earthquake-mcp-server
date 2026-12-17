@@ -224,8 +224,8 @@ describe('event and FDSN regressions — real service wire path', () => {
       },
     });
     const text = JSON.stringify(result.content);
-    expect(text).toContain('Max PGA: 0.1886 g');
-    expect(text).toContain('Max PGV: 10.94 cm/s');
+    expect(text).toContain('Max PGA on land: 0.1886 g');
+    expect(text).toContain('Max PGV on land: 10.94 cm/s');
     expect(text).toContain('**Focal mechanism:** Nodal plane 1: strike 265°');
     expect(text).toContain(
       'Nodal planes from: focal-mechanism / source: ci / code: ci41567984_fm1',

@@ -62,10 +62,12 @@ describe('include normalization', () => {
     expect(EVENT_INCLUDE_GROUPS).toEqual([
       'origins',
       'magnitudes',
+      'moment_tensors',
       'arrivals',
       'aftershock_forecast',
       'pager',
       'dyfi_places',
+      'summary',
     ]);
     expect(
       normalizeIncludeGroups([
@@ -138,6 +140,7 @@ describe('origins — from the detail response, no extra request', () => {
       depth_type: 'operator assigned',
       magnitude: 7.1,
       magnitude_type: 'mw',
+      magnitude_error: 0.028,
       review_status: 'reviewed',
       evaluation_status: 'final',
       num_stations_used: 77,
@@ -149,7 +152,7 @@ describe('origins — from the detail response, no extra request', () => {
       depth_error_km: 31.61,
     });
     // pt publishes no evaluation status, error fields, or depth type; at omits evaluation
-    // status but reports a literal zero horizontal error, which stays a zero.
+    // status, and its zero distance and errors are placeholders, left absent.
     for (const key of [
       'evaluation_status',
       'horizontal_error_km',
@@ -159,9 +162,14 @@ describe('origins — from the detail response, no extra request', () => {
       expect(origins[2]).not.toHaveProperty(key);
     }
     expect(origins[2]?.azimuthal_gap_deg).toBe(86.39999308800056);
-    expect(origins[3]).not.toHaveProperty('evaluation_status');
-    expect(origins[3]?.horizontal_error_km).toBe(0);
-    expect(origins[3]?.minimum_distance_deg).toBe(0);
+    for (const key of [
+      'evaluation_status',
+      'minimum_distance_deg',
+      'horizontal_error_km',
+      'depth_error_km',
+    ]) {
+      expect(origins[3]).not.toHaveProperty(key);
+    }
   });
 
   it('is not_published when the event carries no origin product', async () => {
@@ -175,12 +183,228 @@ describe('origins — from the detail response, no extra request', () => {
   });
 });
 
+describe('origins — placeholder location quality from at (issue #112)', () => {
+  type OriginFields = Record<string, string>;
+
+  /** The ci38457511 capture with its origin list replaced, looked up for `origins`. */
+  const originsFor = async (products: { source: string; properties: OriginFields }[]) => {
+    const detail = JSON.parse(fixture('ci38457511.detail.json'));
+    detail.properties.products.origin = products;
+    stubUsgsEvent('ci38457511', {}, () => Response.json(detail));
+    return (await lookup('ci38457511', ['origins'])).origins ?? [];
+  };
+
+  /** The three location-quality fields a row carries, and only those. */
+  const quality = (row: object) =>
+    Object.fromEntries(
+      Object.entries(row).filter(([key]) =>
+        ['minimum_distance_deg', 'horizontal_error_km', 'depth_error_km'].includes(key),
+      ),
+    );
+
+  /** Every form `at` publishes, from the full `catalog=at` history, plus its real values. */
+  const forms: OriginFields[] = [
+    { 'minimum-distance': '0E+61', 'horizontal-error': '0', 'vertical-error': '0' },
+    { 'minimum-distance': '0', 'horizontal-error': '0.0', 'vertical-error': '0.0' },
+    { 'minimum-distance': '0.0' },
+    { 'minimum-distance': '0.01616968' },
+    { 'minimum-distance': '4.673036', 'horizontal-error': '0', 'vertical-error': '0' },
+    { 'minimum-distance': '8.982255' },
+    { 'minimum-distance': '0.01257641' },
+    { 'minimum-distance': '8.98225453', 'horizontal-error': '10' },
+    { 'vertical-error': '3.7' },
+  ];
+
+  it('keeps every published zero and the at constant from any other network', async () => {
+    for (const source of ['ak', 'ok', 'us', 'ci']) {
+      const origins = await originsFor(forms.map((properties) => ({ source, properties })));
+      expect(origins.map(quality)).toEqual([
+        { minimum_distance_deg: 0, horizontal_error_km: 0, depth_error_km: 0 },
+        { minimum_distance_deg: 0, horizontal_error_km: 0, depth_error_km: 0 },
+        { minimum_distance_deg: 0 },
+        { minimum_distance_deg: 0.01616968 },
+        { minimum_distance_deg: 4.673036, horizontal_error_km: 0, depth_error_km: 0 },
+        { minimum_distance_deg: 8.982255 },
+        { minimum_distance_deg: 0.01257641 },
+        { minimum_distance_deg: 8.98225453, horizontal_error_km: 10 },
+        { depth_error_km: 3.7 },
+      ]);
+    }
+  });
+
+  it('omits the placeholders an at origin publishes and keeps its real values', async () => {
+    const origins = await originsFor(forms.map((properties) => ({ source: 'at', properties })));
+    expect(origins.map(quality)).toEqual([
+      {},
+      {},
+      {},
+      {},
+      { minimum_distance_deg: 4.673036 },
+      { minimum_distance_deg: 8.982255 },
+      { minimum_distance_deg: 0.01257641 },
+      { minimum_distance_deg: 8.98225453, horizontal_error_km: 10 },
+      { depth_error_km: 3.7 },
+    ]);
+  });
+
+  it('drops the at placeholders of a real capture and leaves its other rows alone', async () => {
+    stubUsgsEvent('us6000qw60');
+    const origins = (await lookup('us6000qw60', ['origins'])).origins ?? [];
+    expect(origins.map((row) => [row.source, quality(row)])).toEqual([
+      ['us', { minimum_distance_deg: 1.102, horizontal_error_km: 6.78, depth_error_km: 1.784 }],
+      ['at', {}],
+      ['pt', {}],
+    ]);
+  });
+});
+
+describe('published magnitude uncertainty (issue #113)', () => {
+  const magnitudesOf = (xml: string) => projectMagnitudes(parsePhaseData(xml));
+
+  it('reads uncertainty and confidence level from each mag element', () => {
+    const m0xl = projectMagnitudes(phaseData('us6000m0xl.phase-data.xml'));
+    expect(m0xl.map((m) => [m.type, m.value, m.uncertainty, m.confidence_level])).toEqual([
+      ['mb', 6.9, 0.022, 90],
+      ['Ms_20', 7.2, 0.021, 90],
+      ['Mww', 7.5, 0.034, 90],
+    ]);
+  });
+
+  it('leaves an unpublished uncertainty or confidence level absent, per magnitude', () => {
+    const ci = projectMagnitudes(phaseData('ci38457511.phase-data.xml'));
+    expect(ci.map((m) => [m.type, m.uncertainty])).toEqual([
+      ['Mh', undefined],
+      ['Ml', 0.155],
+      ['Mw', 0.028],
+      ['Mlr', 0.78],
+      ['Me', 0.279],
+    ]);
+    expect(ci[0]).not.toHaveProperty('uncertainty');
+    for (const magnitude of ci) expect(magnitude).not.toHaveProperty('confidence_level');
+  });
+
+  it('keeps a published zero and drops a blank or unparseable value', () => {
+    const xml = fixture('aka2026ycqcxo.phase-data.xml');
+    expect(magnitudesOf(xml)).toEqual([
+      {
+        type: 'ML',
+        value: 2.7,
+        uncertainty: 0,
+        station_count: 10,
+        agency: 'AK',
+        is_preferred: true,
+      },
+    ]);
+    for (const published of ['<uncertainty></uncertainty>', '<uncertainty>n/a</uncertainty>']) {
+      const [magnitude] = magnitudesOf(xml.replace('<uncertainty>0.0</uncertainty>', published));
+      expect(magnitude).toEqual({
+        type: 'ML',
+        value: 2.7,
+        station_count: 10,
+        agency: 'AK',
+        is_preferred: true,
+      });
+    }
+    const zeroLevel = fixture('us6000m0yg.phase-data.xml').replace(
+      '<confidenceLevel>90</confidenceLevel>',
+      '<confidenceLevel>0</confidenceLevel>',
+    );
+    expect(magnitudesOf(zeroLevel)[0]).toMatchObject({ uncertainty: 0.085, confidence_level: 0 });
+  });
+
+  it("carries each origin product's magnitude-error, zero included", async () => {
+    stubUsgsEvent('ci38457511');
+    const origins = (await lookup('ci38457511', ['origins'])).origins ?? [];
+    expect(origins.map((o) => [o.source, o.magnitude_type, o.magnitude_error])).toEqual([
+      ['ci', 'mw', 0.028],
+      ['us', 'mww', 0.028],
+      ['pt', 'Mi', undefined],
+      ['at', 'Mi', undefined],
+      ['us', 'mw', 0.1],
+    ]);
+    expect(origins[2]).not.toHaveProperty('magnitude_error');
+    expect(origins[3]).not.toHaveProperty('magnitude_error');
+
+    const { urls } = stubUsgsEvent('aka2026ycqcxo', {
+      'phase-data': 'aka2026ycqcxo.phase-data.xml',
+    });
+    const result = await lookup('aka2026ycqcxo', ['origins', 'magnitudes']);
+    expect(urls).toHaveLength(2);
+    expect(result.origins?.[0]).toMatchObject({ source: 'ak', magnitude: 2.7, magnitude_error: 0 });
+    expect(result.magnitudes?.[0]).toMatchObject({ type: 'ML', value: 2.7, uncertainty: 0 });
+  });
+});
+
+describe('moment_tensors — from the detail response, no extra request (issue #111)', () => {
+  it('returns every moment-tensor product, preferred first, without the internal tensor', async () => {
+    // us6000u18k also carries an internal-moment-tensor at 40.5 km under the Mww's code.
+    const { urls } = stubUsgsEvent('us6000u18k');
+    const result = await lookup('us6000u18k', ['moment_tensors']);
+    expect(urls).toHaveLength(1);
+    expect(result.unavailable_includes).toBeUndefined();
+    expect(result.moment_tensors).toEqual([
+      {
+        source: 'us',
+        solution_source: 'us',
+        code: 'us_6000u18k_mww',
+        is_preferred: true,
+        magnitude: 7.7,
+        magnitude_type: 'Mww',
+        derived_depth_km: 13.5,
+        scalar_moment_nm: 3.77e20,
+        percent_double_couple: 0.7789,
+        nodal_plane_1: { strike: 25.21, dip: 74.77, rake: -155.3 },
+        nodal_plane_2: { strike: 288.32, dip: 66.22, rake: -16.68 },
+        review_status: 'reviewed',
+        version_updated: '2026-10-09T18:27:59.040Z',
+      },
+      {
+        source: 'us',
+        solution_source: 'us',
+        code: 'us_6000u18k_mwc',
+        is_preferred: false,
+        magnitude: 7.7,
+        magnitude_type: 'Mwc',
+        derived_depth_km: 10,
+        scalar_moment_nm: 3.89e20,
+        percent_double_couple: 0.8636,
+        nodal_plane_1: { strike: 26.64, dip: 73.44, rake: -146.56 },
+        nodal_plane_2: { strike: 285.98, dip: 58.11, rake: -19.62 },
+        review_status: 'reviewed',
+        version_updated: '2026-10-10T14:15:06.040Z',
+      },
+    ]);
+    expect(result.detail?.moment_tensor).toMatchObject({
+      derived_depth_km: 13.5,
+      magnitude_type: 'Mww',
+      nodal_planes_from: { code: 'us_6000u18k_mww' },
+    });
+  });
+
+  it('is not_published on a focal-mechanism-only event, whose detail keeps the focal planes', async () => {
+    const { urls } = stubUsgsEvent('ci41567984');
+    const result = await lookup('ci41567984', ['moment_tensors']);
+    expect(urls).toHaveLength(1);
+    expect(result).not.toHaveProperty('moment_tensors');
+    expect(result.unavailable_includes).toEqual([
+      { group: 'moment_tensors', reason: 'not_published' },
+    ]);
+    expect(result.detail?.moment_tensor).toMatchObject({
+      nodal_plane_1: { strike: 265, dip: 40, rake: 113 },
+      nodal_plane_2: { strike: 56, dip: 54, rake: 72 },
+      nodal_planes_from: { product: 'focal-mechanism', source: 'ci', code: 'ci41567984_fm1' },
+    });
+  });
+});
+
 describe('QuakeML projection', () => {
   it('projects event magnitudes with the preferred one flagged', () => {
     expect(projectMagnitudes(phaseData('us6000m0yg.phase-data.xml'))).toEqual([
       {
         type: 'mb',
         value: 5.1,
+        uncertainty: 0.085,
+        confidence_level: 90,
         station_count: 45,
         evaluation_mode: 'manual',
         evaluation_status: 'reviewed',
@@ -201,7 +425,14 @@ describe('QuakeML projection', () => {
       { type: 'mw', value: 7.1, is_preferred: true },
     ]);
     expect(projectMagnitudes(phaseData('aka2026viylbm.phase-data.xml'))).toEqual([
-      { type: 'ML', value: 3, station_count: 101, agency: 'AK', is_preferred: true },
+      {
+        type: 'ML',
+        value: 3,
+        uncertainty: 0.1,
+        station_count: 101,
+        agency: 'AK',
+        is_preferred: true,
+      },
     ]);
   });
 
@@ -609,16 +840,48 @@ describe('UsgsService.getEvent — include requests', () => {
     expect(urls).toHaveLength(7);
     for (const release of pending) release();
     const result = await promise;
+    // moment_tensors reads the detail response, so it resolves beside origins.
     expect(Object.keys(result)).toEqual([
       'event',
       'detail',
       'origins',
+      'moment_tensors',
       'magnitudes',
       'arrivals',
       'aftershock_forecast',
       'pager',
       'dyfi_places',
+      'unavailable_includes',
     ]);
+    // The trimmed capture's general-text product keeps no inline text.
+    expect(result.unavailable_includes).toEqual([{ group: 'summary', reason: 'not_published' }]);
+  });
+});
+
+describe('UsgsService.getEvent — the summary group (issue #109)', () => {
+  it('returns every general-text product from the detail response, with no extra request', async () => {
+    const { urls } = stubUsgsEvent('us1000778i');
+    const result = await lookup('us1000778i', ['summary']);
+    expect(urls).toHaveLength(1);
+    expect(Object.keys(result)).toEqual(['event', 'detail', 'summary']);
+    expect(result.summary).toHaveLength(2);
+    expect(result.summary?.[0]).toEqual({
+      text: 'View before and after satellite photos of Waiapapa Bay (https://earthquake.usgs.gov/product/general-text/us1000778i-1479838099163/admin/1555365336454/WaiapapaBay-Comparison-lg.jpg) showing fault scarp and uplift.',
+      version_updated: '2019-04-15T21:55:36.454Z',
+      review_status: 'Reviewed',
+    });
+    expect(result.summary?.[1]?.text).toMatch(/^Tectonic Summary\n\nThe November 13, 2016 M 7\.8 /);
+  });
+
+  it.each([
+    ['an event without a general-text product', 'us6000m0yg'],
+    ['a general-text product whose text is not inline', 'us6000u18k'],
+  ])('is not_published, with no extra request, on %s', async (_label, eventId) => {
+    const { urls } = stubUsgsEvent(eventId);
+    const result = await lookup(eventId, ['summary']);
+    expect(urls).toHaveLength(1);
+    expect(result).not.toHaveProperty('summary');
+    expect(result.unavailable_includes).toEqual([{ group: 'summary', reason: 'not_published' }]);
   });
 });
 
@@ -722,12 +985,14 @@ describe('UsgsService.getEvent — a failed product degrades only its groups', (
     expect(result.aftershock_forecast?.windows).toHaveLength(4);
     expect(result).not.toHaveProperty('magnitudes');
     expect(result).not.toHaveProperty('arrivals');
-    // The trimmed Ridgecrest capture carries no losspager or dyfi product.
+    // The trimmed Ridgecrest capture carries no moment-tensor, losspager, dyfi, or general-text product.
     expect(result.unavailable_includes).toEqual([
       { group: 'magnitudes', reason: 'fetch_failed' },
+      { group: 'moment_tensors', reason: 'not_published' },
       { group: 'arrivals', reason: 'fetch_failed' },
       { group: 'pager', reason: 'not_published' },
       { group: 'dyfi_places', reason: 'not_published' },
+      { group: 'summary', reason: 'not_published' },
     ]);
     expect(urls.filter((u) => u.includes('/oaf/'))).toHaveLength(1);
   });

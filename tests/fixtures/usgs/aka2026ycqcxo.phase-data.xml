@@ -1,0 +1,139 @@
+<?xml version='1.0' encoding='utf-8'?>
+<q:quakeml xmlns="http://quakeml.org/xmlns/bed/1.2" xmlns:q="http://quakeml.org/xmlns/quakeml/1.2" xmlns:catalog="http://anss.org/xmlns/catalog/0.1" xmlns:anss="http://anss.org/xmlns/event/0.1">
+  <eventParameters publicID="smi:earthquake.alaska.edu/EventParameters">
+    <event publicID="smi:earthquake.alaska.edu/aka2026ycqcxo" catalog:datasource="AK" catalog:eventsource="AK" catalog:eventid="a2026ycqcxo">
+      <preferredOriginID>smi:earthquake.alaska.edu/Origin/20261210195344.200474.70232</preferredOriginID>
+      <preferredMagnitudeID>smi:earthquake.alaska.edu/Magnitude/20261210195346.373662.70272</preferredMagnitudeID>
+      <type>earthquake</type>
+      <description>
+        <text>Fox Islands, Aleutian Islands</text>
+        <type>region name</type>
+      </description>
+      <creationInfo>
+        <agencyID>AK</agencyID>
+        <creationTime>2026-12-06T06:21:38.194446Z</creationTime>
+      </creationInfo>
+      <origin publicID="smi:earthquake.alaska.edu/Origin/20261210195344.200474.70232" catalog:datasource="AK" catalog:eventsource="AK" catalog:eventid="a2026ycqcxo">
+        <time>
+          <value>2026-12-06T06:20:45.190666Z</value>
+          <uncertainty>1.3064912557601929</uncertainty>
+        </time>
+        <latitude>
+          <value>52.588</value>
+          <uncertainty>5.0</uncertainty>
+        </latitude>
+        <longitude>
+          <value>-166.59</value>
+          <uncertainty>4.5</uncertainty>
+        </longitude>
+        <depth>
+          <value>6700.0</value>
+          <uncertainty>8118.3</uncertainty>
+        </depth>
+        <methodID>smi:earthquake.alaska.edu/LOCSAT</methodID>
+        <earthModelID>smi:earthquake.alaska.edu/ak135</earthModelID>
+        <quality>
+          <associatedPhaseCount>21</associatedPhaseCount>
+          <usedPhaseCount>18</usedPhaseCount>
+          <associatedStationCount>16</associatedStationCount>
+          <usedStationCount>13</usedStationCount>
+          <depthPhaseCount>0</depthPhaseCount>
+          <standardError>0.4</standardError>
+          <azimuthalGap>297.0</azimuthalGap>
+          <minimumDistance>1.2</minimumDistance>
+          <maximumDistance>1.5</maximumDistance>
+          <medianDistance>1.2</medianDistance>
+        </quality>
+        <evaluationMode>manual</evaluationMode>
+        <evaluationStatus>reviewed</evaluationStatus>
+        <creationInfo>
+          <agencyID>AK</agencyID>
+          <creationTime>2026-12-10T19:53:44.200774Z</creationTime>
+        </creationInfo>
+        <originUncertainty>
+          <horizontalUncertainty>12300.0</horizontalUncertainty>
+          <minHorizontalUncertainty>7600.0</minHorizontalUncertainty>
+          <maxHorizontalUncertainty>12300.0</maxHorizontalUncertainty>
+          <azimuthMaxHorizontalUncertainty>142.3</azimuthMaxHorizontalUncertainty>
+        </originUncertainty>
+        <arrival publicID="smi:earthquake.alaska.edu/Pick/20261210195305.503206.69821_Origin/20261210195344.200474.70232">
+          <pickID>smi:earthquake.alaska.edu/Pick/20261210195305.503206.69821</pickID>
+          <phase>P</phase>
+          <azimuth>312.75860595703125</azimuth>
+          <distance>1.185438632965088</distance>
+          <timeResidual>0.3170299530029297</timeResidual>
+          <timeWeight>1.0</timeWeight>
+        </arrival>
+        <arrival publicID="smi:earthquake.alaska.edu/Pick/20261210195305.503592.69822_Origin/20261210195344.200474.70232">
+          <pickID>smi:earthquake.alaska.edu/Pick/20261210195305.503592.69822</pickID>
+          <phase>S</phase>
+          <azimuth>309.6184387207031</azimuth>
+          <distance>1.2229570150375366</distance>
+          <timeResidual>0.3550567626953125</timeResidual>
+          <timeWeight>1.0</timeWeight>
+        </arrival>
+        <arrival publicID="smi:earthquake.alaska.edu/Pick/20261210195305.5037.69823_Origin/20261210195344.200474.70232">
+          <pickID>smi:earthquake.alaska.edu/Pick/20261210195305.5037.69823</pickID>
+          <phase>P</phase>
+          <azimuth>309.6184387207031</azimuth>
+          <distance>1.2229570150375366</distance>
+          <timeResidual>-0.1432056427001953</timeResidual>
+          <timeWeight>1.0</timeWeight>
+        </arrival>
+      </origin>
+      <magnitude publicID="smi:earthquake.alaska.edu/Magnitude/20261210195346.373662.70272">
+        <mag>
+          <value>2.7</value>
+          <uncertainty>0.0</uncertainty>
+        </mag>
+        <type>ML</type>
+        <originID>smi:earthquake.alaska.edu/Origin/20261210195344.200474.70232</originID>
+        <methodID>smi:earthquake.alaska.edu/trimmed_mean(25)</methodID>
+        <stationCount>10</stationCount>
+        <creationInfo>
+          <agencyID>AK</agencyID>
+          <creationTime>2026-12-10T19:53:46.373724Z</creationTime>
+        </creationInfo>
+      </magnitude>
+      <pick publicID="smi:earthquake.alaska.edu/Pick/20261210195305.503206.69821">
+        <time>
+          <value>2026-12-06T06:21:08.219041Z</value>
+        </time>
+        <waveformID networkCode="AV" stationCode="OKTU" channelCode="BHZ"></waveformID>
+        <filterID>smi:earthquake.alaska.edu/RMHP(1)&gt;&gt;ITAPER(2)&gt;&gt;BW_HP(3,1)</filterID>
+        <phaseHint>P</phaseHint>
+        <evaluationMode>manual</evaluationMode>
+        <creationInfo>
+          <agencyID>AK</agencyID>
+          <creationTime>2026-12-10T19:53:05.503467Z</creationTime>
+        </creationInfo>
+      </pick>
+      <pick publicID="smi:earthquake.alaska.edu/Pick/20261210195305.5037.69823">
+        <time>
+          <value>2026-12-06T06:21:08.415247Z</value>
+        </time>
+        <waveformID networkCode="AV" stationCode="OKSO" channelCode="BHZ"></waveformID>
+        <filterID>smi:earthquake.alaska.edu/RMHP(1)&gt;&gt;ITAPER(2)&gt;&gt;BW_HP(3,1)</filterID>
+        <phaseHint>P</phaseHint>
+        <evaluationMode>manual</evaluationMode>
+        <creationInfo>
+          <agencyID>AK</agencyID>
+          <creationTime>2026-12-10T19:53:05.503747Z</creationTime>
+        </creationInfo>
+      </pick>
+      <pick publicID="smi:earthquake.alaska.edu/Pick/20261210195305.503592.69822">
+        <time>
+          <value>2026-12-06T06:21:24.809029Z</value>
+        </time>
+        <waveformID networkCode="AV" stationCode="OKSO" channelCode="BHN"></waveformID>
+        <filterID>smi:earthquake.alaska.edu/RMHP(1)&gt;&gt;ITAPER(2)&gt;&gt;BW_HP(3,1)</filterID>
+        <phaseHint>S</phaseHint>
+        <evaluationMode>manual</evaluationMode>
+        <creationInfo>
+          <agencyID>AK</agencyID>
+          <creationTime>2026-12-10T19:53:05.503658Z</creationTime>
+        </creationInfo>
+      </pick>
+    </event>
+  </eventParameters>
+</q:quakeml>

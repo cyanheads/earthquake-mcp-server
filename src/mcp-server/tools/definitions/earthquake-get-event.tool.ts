@@ -14,7 +14,9 @@ import {
   EarthquakeEventSchema,
   EventArrivalSchema,
   EventMagnitudeSchema,
+  EventMomentTensorSchema,
   EventOriginSchema,
+  EventTextSchema,
   formatEvent,
   formatEventDetail,
   formatEventIncludes,
@@ -35,7 +37,7 @@ import { getUsgsService, type UsgsService } from '@/services/usgs/usgs-service.j
 export const earthquakeGetEvent = tool('earthquake_get_event', {
   title: 'Get Earthquake Event Detail',
   description:
-    'Get one event by USGS ID, USGS event page URL, or EMSC ID. For USGS, also returns available PAGER, ShakeMap, DYFI, focal mechanism, ground failure, preferred origin, and finite-fault summaries. Small automatic events often have only origin quality. Large reviewed events usually have more. Use include for additional products. EMSC returns the normalized event and marks requested groups not_published. Get IDs and event URLs from earthquake_get_feed or earthquake_search_events. USGS associated_ids also work.',
+    'Get one event by USGS ID, USGS event page URL, or EMSC ID. For USGS, also returns available PAGER, ShakeMap, DYFI, focal mechanism, ground failure, preferred origin, finite-fault, notice, and observed-impact summaries. Small automatic events often have only origin quality. Large reviewed events usually have more. Use include for additional products. EMSC returns the normalized event and marks requested groups not_published. Get IDs and event URLs from earthquake_get_feed or earthquake_search_events. USGS associated_ids also work.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
 
   input: z.object({
@@ -58,7 +60,7 @@ export const earthquakeGetEvent = tool('earthquake_get_event', {
       .array(z.enum(EVENT_INCLUDE_GROUPS))
       .optional()
       .describe(
-        'Optional USGS groups. Origins require no extra download; magnitudes and arrivals share a download. Forecasts add a download per version. PAGER estimates add latency for loss and exposure data. DYFI places add a download and can be large on widely felt events. Omit for the default response.',
+        'Optional USGS groups. Origins, moment tensors, and summary require no extra download; magnitudes and arrivals share a download. Forecasts add a download per version. PAGER estimates add latency for loss and exposure data. DYFI places add a download and can be large on widely felt events. Omit for the default response.',
       ),
     forecast_version: z
       .enum(['latest', 'first', 'all'])
@@ -87,6 +89,12 @@ export const earthquakeGetEvent = tool('earthquake_get_event', {
       .array(EventMagnitudeSchema)
       .optional()
       .describe('Magnitude solutions from preferred phase data, in source order.'),
+    moment_tensors: z
+      .array(EventMomentTensorSchema)
+      .optional()
+      .describe(
+        'Every contributed moment tensor, preferred first, if requested and published. Depths and planes can disagree between solutions.',
+      ),
     arrivals: z
       .array(EventArrivalSchema)
       .optional()
@@ -104,6 +112,12 @@ export const earthquakeGetEvent = tool('earthquake_get_event', {
     dyfi_places: DyfiPlacesSchema.optional().describe(
       'Unpaged DYFI intensities by place, highest CDI first, if requested and published.',
     ),
+    summary: z
+      .array(EventTextSchema.describe('One USGS summary text.'))
+      .optional()
+      .describe(
+        "USGS's written summaries (key points, tectonic summary) in USGS order, if requested and published.",
+      ),
     unavailable_includes: z
       .array(UnavailableIncludeSchema)
       .optional()

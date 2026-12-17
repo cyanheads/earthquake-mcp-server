@@ -1,11 +1,15 @@
 /**
- * @fileoverview Project preferred tensor metadata and an attributed nodal-plane solution.
+ * @fileoverview Project `moment-tensor` products: every contributed solution for the
+ * `moment_tensors` include, and the preferred tensor's metadata with an attributed
+ * nodal-plane solution for `detail.moment_tensor`. Both read a tensor through one
+ * per-product projection.
  * @module services/usgs/moment-tensor
  */
 
 import { maybe, num, productUpdateTimeIso } from './product-fields.js';
 import type {
   EarthquakeEventDetail,
+  EventMomentTensor,
   NodalPlane,
   UsgsMomentTensorProperties,
   UsgsNodalPlaneProperties,
@@ -14,6 +18,7 @@ import type {
 
 type MomentTensor = NonNullable<EarthquakeEventDetail['moment_tensor']>;
 type ProductType = NonNullable<MomentTensor['nodal_planes_from']>['product'];
+type Products = Record<string, UsgsProduct[] | undefined>;
 
 function readPlane(
   properties: UsgsNodalPlaneProperties | undefined,
@@ -39,13 +44,47 @@ function readSolution(product: ProductType, entry: UsgsProduct<UsgsNodalPlanePro
   };
 }
 
+/** One `moment-tensor` product's own solution; a field it does not publish is left out. */
+function projectTensor(
+  product: UsgsProduct<UsgsMomentTensorProperties>,
+): Omit<EventMomentTensor, 'is_preferred'> {
+  const p = product.properties;
+  return {
+    ...maybe('source', product.source),
+    ...maybe('solution_source', p?.['beachball-source']),
+    ...maybe('code', product.code),
+    ...maybe('magnitude', num(p?.['derived-magnitude'])),
+    ...maybe('magnitude_type', p?.['derived-magnitude-type']),
+    ...maybe('derived_depth_km', num(p?.['derived-depth'])),
+    ...maybe('scalar_moment_nm', num(p?.['scalar-moment'])),
+    ...maybe('percent_double_couple', num(p?.['percent-double-couple'])),
+    ...maybe('nodal_plane_1', readPlane(p, 1)),
+    ...maybe('nodal_plane_2', readPlane(p, 2)),
+    ...maybe('review_status', p?.['review-status']),
+    ...maybe('version_updated', productUpdateTimeIso(product.updateTime)),
+  };
+}
+
+/** The `moment-tensor` products in upstream order, which USGS ranks preferred first. */
+function tensorProducts(products: Products | undefined) {
+  return (products?.['moment-tensor'] ?? []) as UsgsProduct<UsgsMomentTensorProperties>[];
+}
+
+/**
+ * Every `moment-tensor` product's solution, in upstream order. `internal-moment-tensor` and
+ * `focal-mechanism` products are not tensors a network contributed, so they are not read.
+ */
+export function projectMomentTensors(products: Products | undefined): EventMomentTensor[] {
+  return tensorProducts(products).map((product, index) => ({
+    is_preferred: index === 0,
+    ...projectTensor(product),
+  }));
+}
+
 /** Select one complete pair in product order, retaining a preferred single plane if none exists. */
-export function projectMomentTensor(
-  products: Record<string, UsgsProduct[] | undefined>,
-): MomentTensor {
-  const preferred = products['moment-tensor']?.[0] as
-    | UsgsProduct<UsgsMomentTensorProperties>
-    | undefined;
+export function projectMomentTensor(products: Products): MomentTensor {
+  const preferred = tensorProducts(products)[0];
+  const tensor = preferred && projectTensor(preferred);
   const preferredSolution = preferred && readSolution('moment-tensor', preferred);
   let solution = preferredSolution;
 
@@ -65,15 +104,14 @@ export function projectMomentTensor(
     }
   }
 
-  const properties = preferred?.properties;
   return {
-    ...maybe('scalar_moment_nm', num(properties?.['scalar-moment'])),
-    ...maybe('derived_depth_km', num(properties?.['derived-depth'])),
-    ...maybe('magnitude', num(properties?.['derived-magnitude'])),
-    ...maybe('magnitude_type', properties?.['derived-magnitude-type']),
-    ...maybe('percent_double_couple', num(properties?.['percent-double-couple'])),
-    ...maybe('source', preferred?.source),
-    ...maybe('version_updated', productUpdateTimeIso(preferred?.updateTime)),
+    ...maybe('scalar_moment_nm', tensor?.scalar_moment_nm),
+    ...maybe('derived_depth_km', tensor?.derived_depth_km),
+    ...maybe('magnitude', tensor?.magnitude),
+    ...maybe('magnitude_type', tensor?.magnitude_type),
+    ...maybe('percent_double_couple', tensor?.percent_double_couple),
+    ...maybe('source', tensor?.source),
+    ...maybe('version_updated', tensor?.version_updated),
     ...maybe('nodal_plane_1', solution?.first),
     ...maybe('nodal_plane_2', solution?.second),
     ...maybe(

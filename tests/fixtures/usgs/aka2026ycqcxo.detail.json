@@ -1,0 +1,160 @@
+{
+  "type": "Feature",
+  "properties": {
+    "mag": 2.7,
+    "place": "143 km S of Unalaska, Alaska",
+    "time": 1796538045190,
+    "updated": 1796932442027,
+    "tz": null,
+    "url": "https://earthquake.usgs.gov/earthquakes/eventpage/aka2026ycqcxo",
+    "felt": null,
+    "cdi": null,
+    "mmi": null,
+    "alert": null,
+    "status": "reviewed",
+    "tsunami": 0,
+    "sig": 112,
+    "net": "ak",
+    "code": "a2026ycqcxo",
+    "ids": ",aka2026ycqcxo,",
+    "sources": ",ak,",
+    "types": ",origin,phase-data,",
+    "nst": 13,
+    "dmin": 1.2,
+    "rms": 0.4,
+    "gap": 297,
+    "magType": "ml",
+    "type": "earthquake",
+    "title": "M 2.7 - 143 km S of Unalaska, Alaska",
+    "products": {
+      "origin": [
+        {
+          "indexid": 28878953,
+          "indexTime": 1796932446636,
+          "id": "urn:usgs-product:ak:origin:AKa2026ycqcxo:1796932442027",
+          "type": "origin",
+          "code": "AKa2026ycqcxo",
+          "source": "ak",
+          "updateTime": 1796932442027,
+          "status": "UPDATE",
+          "properties": {
+            "azimuthal-gap": "297.0",
+            "depth": "6.7",
+            "evaluation-status": "reviewed",
+            "event-type": "earthquake",
+            "eventParametersPublicID": "smi:earthquake.alaska.edu/EventParameters",
+            "eventsource": "ak",
+            "eventsourcecode": "a2026ycqcxo",
+            "eventtime": "2026-12-06T06:20:45.190Z",
+            "eventtime-error": "1.3064912557601929",
+            "horizontal-error": "12.3",
+            "latitude": "52.588",
+            "latitude-error": "5.0",
+            "longitude": "-166.59",
+            "longitude-error": "4.5",
+            "magnitude": "2.7",
+            "magnitude-error": "0.0",
+            "magnitude-num-stations-used": "10",
+            "magnitude-source": "AK",
+            "magnitude-type": "ml",
+            "minimum-distance": "1.2",
+            "num-phases-used": "18",
+            "num-stations-used": "13",
+            "origin-source": "AK",
+            "pdl-client-version": "Version 3.6.0 2026-08-20",
+            "quakeml-magnitude-publicid": "smi:earthquake.alaska.edu/Magnitude/20261210195346.373662.70272",
+            "quakeml-origin-publicid": "smi:earthquake.alaska.edu/Origin/20261210195344.200474.70232",
+            "quakeml-publicid": "smi:earthquake.alaska.edu/aka2026ycqcxo",
+            "review-status": "reviewed",
+            "standard-error": "0.4",
+            "title": "143 km S of Unalaska, Alaska",
+            "vertical-error": "8.1183"
+          },
+          "preferredWeight": 7,
+          "contents": {
+            "contents.xml": {
+              "contentType": "application/xml",
+              "lastModified": 1796932442000,
+              "length": 195,
+              "url": "https://earthquake.usgs.gov/product/origin/AKa2026ycqcxo/ak/1796932442027/contents.xml",
+              "sha256": "ABhLiaqdYWmIak24eD/csBAWouBShhatD9bUzLNEZFk="
+            },
+            "quakeml.xml": {
+              "contentType": "application/xml",
+              "lastModified": 1796932442000,
+              "length": 2700,
+              "url": "https://earthquake.usgs.gov/product/origin/AKa2026ycqcxo/ak/1796932442027/quakeml.xml",
+              "sha256": "EQ86eJkbVBp4oKxCoNkAgLUI4upmmd/hmNmvGC5rqWY="
+            }
+          }
+        }
+      ],
+      "phase-data": [
+        {
+          "indexid": 28878954,
+          "indexTime": 1796932447441,
+          "id": "urn:usgs-product:ak:phase-data:AKa2026ycqcxo:1796932442027",
+          "type": "phase-data",
+          "code": "AKa2026ycqcxo",
+          "source": "ak",
+          "updateTime": 1796932442027,
+          "status": "UPDATE",
+          "properties": {
+            "azimuthal-gap": "297.0",
+            "depth": "6.7",
+            "evaluation-status": "reviewed",
+            "event-type": "earthquake",
+            "eventParametersPublicID": "smi:earthquake.alaska.edu/EventParameters",
+            "eventsource": "ak",
+            "eventsourcecode": "a2026ycqcxo",
+            "eventtime": "2026-12-06T06:20:45.190Z",
+            "eventtime-error": "1.3064912557601929",
+            "horizontal-error": "12.3",
+            "latitude": "52.588",
+            "latitude-error": "5.0",
+            "longitude": "-166.59",
+            "longitude-error": "4.5",
+            "magnitude": "2.7",
+            "magnitude-error": "0.0",
+            "magnitude-num-stations-used": "10",
+            "magnitude-source": "AK",
+            "magnitude-type": "ml",
+            "minimum-distance": "1.2",
+            "num-phases-used": "18",
+            "num-stations-used": "13",
+            "origin-source": "AK",
+            "pdl-client-version": "Version 3.6.0 2026-08-20",
+            "quakeml-magnitude-publicid": "smi:earthquake.alaska.edu/Magnitude/20261210195346.373662.70272",
+            "quakeml-origin-publicid": "smi:earthquake.alaska.edu/Origin/20261210195344.200474.70232",
+            "quakeml-publicid": "smi:earthquake.alaska.edu/aka2026ycqcxo",
+            "review-status": "reviewed",
+            "standard-error": "0.4",
+            "vertical-error": "8.1183"
+          },
+          "preferredWeight": 7,
+          "contents": {
+            "contents.xml": {
+              "contentType": "application/xml",
+              "lastModified": 1796932442000,
+              "length": 195,
+              "url": "https://earthquake.usgs.gov/product/phase-data/AKa2026ycqcxo/ak/1796932442027/contents.xml",
+              "sha256": "ABhLiaqdYWmIak24eD/csBAWouBShhatD9bUzLNEZFk="
+            },
+            "quakeml.xml": {
+              "contentType": "application/xml",
+              "lastModified": 1796932442000,
+              "length": 48166,
+              "url": "https://earthquake.usgs.gov/product/phase-data/AKa2026ycqcxo/ak/1796932442027/quakeml.xml",
+              "sha256": "rgOTKiBsQeERsZHKkpFcrELpBGQibe51K48mDmbJQcw="
+            }
+          }
+        }
+      ]
+    }
+  },
+  "geometry": {
+    "type": "Point",
+    "coordinates": [-166.59, 52.588, 6.7]
+  },
+  "id": "aka2026ycqcxo"
+}

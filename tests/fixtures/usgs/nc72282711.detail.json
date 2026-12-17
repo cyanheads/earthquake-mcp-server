@@ -1,0 +1,70 @@
+{
+  "type": "Feature",
+  "properties": {
+    "mag": 6.02,
+    "place": "The 2014 South Napa, California Earthquake",
+    "time": 1408875644070,
+    "updated": 1791951139636,
+    "tz": null,
+    "url": "https://earthquake.usgs.gov/earthquakes/eventpage/nc72282711",
+    "felt": 16701,
+    "cdi": 7.6,
+    "mmi": 8.197,
+    "alert": "red",
+    "status": "reviewed",
+    "tsunami": 1,
+    "sig": 2760,
+    "net": "nc",
+    "code": "72282711",
+    "ids": ",at00nat3ek,nc72282711,usb000s5tp,iscgem610572079,atlas20140824102044,",
+    "sources": ",at,nc,us,iscgem,atlas,",
+    "types": ",cap,dyfi,earthquake-name,finite-fault,focal-mechanism,general-link,ground-failure,image,impact-link,impact-text,losspager,moment-tensor,nearby-cities,origin,phase-data,poster,scitech-link,shakemap,",
+    "nst": 369,
+    "dmin": 0.03604,
+    "rms": 0.18,
+    "gap": 28,
+    "magType": "mw",
+    "type": "earthquake",
+    "title": "M 6.0 - The 2014 South Napa, California Earthquake",
+    "products": {
+      "finite-fault": [
+        {
+          "id": "urn:usgs-product:us:finite-fault:nc72282711:1409669093313",
+          "type": "finite-fault",
+          "code": "nc72282711",
+          "source": "us",
+          "updateTime": 1409669093313,
+          "status": "UPDATE",
+          "properties": {
+            "eventsource": "nc",
+            "eventsourcecode": "72282711",
+            "original-signature": "MC0CFDqTfjVfTiV6ADdNYcGV/VYDITFnAhUAhH2KkUycZg87QnItjA8DnMSQYew=",
+            "original-signature-version": "v1"
+          },
+          "preferredWeight": 3,
+          "contents": {
+            "72282711.html": {
+              "contentType": "text/html",
+              "lastModified": 1409669090000,
+              "length": 9097,
+              "url": "https://earthquake.usgs.gov/product/finite-fault/nc72282711/us/1409669093313/72282711.html",
+              "sha256": "s1bkZcQfXLPS84cb0jlTG3hJsEA7Is/V0w6BH7cIIso="
+            },
+            "web2/72282711_gps_ffm.inp": {
+              "contentType": "application/octet-stream",
+              "lastModified": 1409668147000,
+              "length": 31406,
+              "url": "https://earthquake.usgs.gov/product/finite-fault/nc72282711/us/1409669093313/web2/72282711_gps_ffm.inp",
+              "sha256": "+JzLLEIdWuoXot9Umlg/3gl6Leoh/LKuK0OEkattomA="
+            }
+          }
+        }
+      ]
+    }
+  },
+  "geometry": {
+    "type": "Point",
+    "coordinates": [-122.3123333, 38.2151667, 11.12]
+  },
+  "id": "nc72282711"
+}

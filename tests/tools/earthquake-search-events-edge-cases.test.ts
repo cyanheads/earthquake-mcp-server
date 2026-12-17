@@ -344,7 +344,9 @@ describe('earthquakeSearchEvents — format edge cases', () => {
     expect(text).toContain('Catalog: EMSC-RTS');
     expect(text).toContain('Agency: NEIC');
     expect(text).toContain('**Tsunami flag:** not published by source');
-    expect(text).toContain('Not reported: DYFI felt reports, ShakeMap MMI, CDI, significance');
+    expect(text).toContain(
+      'Not reported: DYFI felt reports, ShakeMap MMI on land, CDI, significance',
+    );
     expect(text).not.toContain('Status: reviewed');
   });
 });

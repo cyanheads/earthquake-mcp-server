@@ -57,7 +57,7 @@ const sampleDetail: EarthquakeDetailOutput = {
     depth_error_km: 0.9,
     review_status: 'reviewed',
   },
-  finite_fault: { rupture_length_km: 60, rupture_width_km: 15 },
+  finite_fault: { plane_length_km: 60, plane_width_km: 15 },
 };
 
 const sparseEvent: EarthquakeEventOutput = {
@@ -279,19 +279,19 @@ describe('earthquakeGetEvent', () => {
     const text = (blocks[0] as { text: string }).text;
     expect(text).toContain('### Analysis products');
     expect(text).toContain('**PAGER:** Alert level: orange');
-    expect(text).toContain('**ShakeMap:** Max MMI: 8.3');
+    expect(text).toContain('**ShakeMap:** Max MMI on land: 8.3');
     expect(text).toContain('strike 227°, dip 84°, rake 178°');
     expect(text).toContain('**Ground failure:** Landslide alert: yellow');
     expect(text).toContain('**Origin quality:** Azimuthal gap: 25°');
-    expect(text).toContain('**Finite fault:** Rupture length: 60 km');
+    expect(text).toContain('**Finite fault:** Model plane (segment 1): length 60 km, width 15 km');
   });
 
   it('labels ShakeMap ground motion in the units USGS publishes (issue #30)', () => {
     const blocks = earthquakeGetEvent.format!({ event: sampleEvent, detail: sampleDetail });
     const text = (blocks[0] as { text: string }).text;
     // ShakeMap info.json declares PGA in "g" and PGV in "cms" — 1.2 is 1.2 g.
-    expect(text).toContain('Max PGA: 1.2 g');
-    expect(text).toContain('Max PGV: 90.5 cm/s');
+    expect(text).toContain('Max PGA on land: 1.2 g');
+    expect(text).toContain('Max PGV on land: 90.5 cm/s');
     expect(text).not.toContain('%g');
   });
 
@@ -310,7 +310,7 @@ describe('earthquakeGetEvent', () => {
       },
     });
     const text = JSON.stringify(blocks);
-    expect(text).toContain('Magnitude: 7.1 | Magnitude type: Mww | Double-couple fraction: 0.97');
+    expect(text).toContain('Magnitude: 7.1 | Magnitude type: Mww | Double-couple: 0.97');
     expect(text).toContain('Tensor source: ci');
     expect(text).toContain('Nodal planes from: moment-tensor / source: us / code: us_70004bn0_mww');
   });

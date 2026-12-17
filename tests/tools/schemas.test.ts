@@ -218,8 +218,7 @@ describe('formatEvent', () => {
   it('renders MMI in Impact section when present', () => {
     const lines = formatEvent(fullEvent);
     const text = lines.join('\n');
-    expect(text).toContain('ShakeMap MMI');
-    expect(text).toContain('8.3');
+    expect(text).toContain('ShakeMap MMI on land: 8.3');
   });
 
   it('renders CDI in Impact section when present', () => {
@@ -240,7 +239,7 @@ describe('formatEvent', () => {
     const lines = formatEvent(sparseEvent);
     const impactLines = lines.filter((l) => l.startsWith('**Impact:**'));
     expect(impactLines).toEqual([
-      '**Impact:** Not reported: DYFI felt reports, ShakeMap MMI, CDI, significance',
+      '**Impact:** Not reported: DYFI felt reports, ShakeMap MMI on land, CDI, significance',
     ]);
   });
 
@@ -318,7 +317,7 @@ describe('formatEvent', () => {
     };
     const text = formatEvent(emscStyleEvent).join('\n');
     // Absence is stated, never rendered as a value
-    expect(text).not.toMatch(/ShakeMap MMI: /);
+    expect(text).not.toMatch(/ShakeMap MMI on land: /);
     expect(text).not.toMatch(/CDI: /);
     expect(text).not.toMatch(/Significance: /);
     expect(text).not.toMatch(/DYFI reports: /);
@@ -329,7 +328,7 @@ describe('formatEvent', () => {
 describe('formatEvent — null impact fields reach content[] (issue #17)', () => {
   it.each([
     ['felt', 'DYFI felt reports'],
-    ['mmi', 'ShakeMap MMI'],
+    ['mmi', 'ShakeMap MMI on land'],
     ['cdi', 'CDI'],
     ['significance', 'significance'],
   ] as const)('names %s in the not-reported list when it is null', (field, label) => {
@@ -341,7 +340,7 @@ describe('formatEvent — null impact fields reach content[] (issue #17)', () =>
     const text = formatEvent({ ...fullEvent, cdi: null, mmi: null }).join('\n');
     expect(text).toContain('DYFI reports: 18000');
     expect(text).toContain('Significance: 1539');
-    expect(text).toContain('Not reported: ShakeMap MMI, CDI');
+    expect(text).toContain('Not reported: ShakeMap MMI on land, CDI');
   });
 
   it('distinguishes zero DYFI reports from an unreported count', () => {
@@ -398,7 +397,7 @@ describe('formatEvent — null impact fields reach content[] (issue #17)', () =>
       depth_km: '**Depth:** unknown',
       felt: 'DYFI felt reports',
       cdi: 'CDI',
-      mmi: 'ShakeMap MMI',
+      mmi: 'ShakeMap MMI on land',
       alert: '**PAGER Alert:** Not computed',
       tsunami: '**Tsunami flag:** not published by source',
       significance: 'significance',
@@ -602,8 +601,8 @@ describe('formatEventDetail (issue #25)', () => {
       review_status: 'reviewed',
     },
     finite_fault: {
-      rupture_length_km: 175,
-      rupture_width_km: 45,
+      plane_length_km: 175,
+      plane_width_km: 45,
       model_url: 'https://earthquake.usgs.gov/product/finite-fault/us6000m0xl/us/1/FFM.geojson',
     },
   };
@@ -678,6 +677,152 @@ describe('formatEventDetail (issue #25)', () => {
   });
 });
 
+describe('EarthquakeDetailSchema & formatEventDetail — finite-fault models (issue #108)', () => {
+  const faultShape = EarthquakeDetailSchema.shape.finite_fault.unwrap().shape;
+  const modelShape = () => faultShape.other_models.unwrap().element.shape;
+  const segmentShape = () => faultShape.segments.unwrap().element.shape;
+  const modelUrl = (code: string) =>
+    `https://earthquake.usgs.gov/product/finite-fault/${code}/us/1/FFM.geojson`;
+  /** The finite-fault lines of the rendered detail. */
+  const faultLines = (finite_fault: EarthquakeDetailOutput['finite_fault']) =>
+    formatEventDetail({ finite_fault }).filter((line) =>
+      /^\*\*(Finite fault|Other finite-fault model):\*\*/.test(line),
+    );
+
+  /** us6000slss: two models, one segment each. */
+  const slss: NonNullable<EarthquakeDetailOutput['finite_fault']> = {
+    plane_length_km: 103.125,
+    plane_width_km: 108.2433,
+    segments: [{ strike: 199.6996, dip: 58.609, length_km: 57.1476, width_km: 49.0934 }],
+    model_url: modelUrl('us6000slss_1'),
+    version_updated: '2026-04-02T02:10:32.508Z',
+    other_models: [
+      {
+        code: 'us6000slss_2',
+        plane_length_km: 103.125,
+        plane_width_km: 113.4375,
+        segments: [{ strike: 11.5427, dip: 31.6506, length_km: 43.144, width_km: 62.7218 }],
+        model_url: modelUrl('us6000slss_2'),
+        version_updated: '2026-04-02T02:08:59.998Z',
+      },
+    ],
+  };
+
+  it('renders the model plane, every segment, and every other model on content[]', () => {
+    expect(faultLines(slss)).toEqual([
+      `**Finite fault:** Model plane (segment 1): length 103.125 km, width 108.2433 km | Segment 1: strike 199.6996°, dip 58.609°, length 57.1476 km, width 49.0934 km | Updated: 2026-04-02T02:10:32.508Z | Model: [${modelUrl('us6000slss_1')}](<${modelUrl('us6000slss_1')}>)`,
+      `**Other finite-fault model:** Code: us6000slss_2 | Model plane (segment 1): length 103.125 km, width 113.4375 km | Segment 1: strike 11.5427°, dip 31.6506°, length 43.144 km, width 62.7218 km | Updated: 2026-04-02T02:08:59.998Z | Model: [${modelUrl('us6000slss_2')}](<${modelUrl('us6000slss_2')}>)`,
+    ]);
+  });
+
+  it('renders several segments in USGS order (us6000t7zp)', () => {
+    expect(
+      faultLines({
+        plane_length_km: 60,
+        plane_width_km: 44,
+        segments: [
+          { strike: 81, dip: 78, length_km: 32.5391, width_km: 22.1413 },
+          { strike: 86.1, dip: 78, length_km: 139.7005, width_km: 29.2753 },
+        ],
+      }),
+    ).toEqual([
+      '**Finite fault:** Model plane (segment 1): length 60 km, width 44 km | Segment 1: strike 81°, dip 78°, length 32.5391 km, width 22.1413 km | Segment 2: strike 86.1°, dip 78°, length 139.7005 km, width 29.2753 km',
+    ]);
+  });
+
+  it('names what a model or segment leaves unpublished instead of implying zero', () => {
+    expect(
+      faultLines({
+        version_updated: '2014-09-02T14:44:53.313Z',
+        segments: [{ strike: 10, width_km: 4 }, {}, { dip: 30, length_km: 7.5 }],
+        other_models: [{ code: 'us10004u1y' }, {}],
+      }),
+    ).toEqual([
+      '**Finite fault:** Model plane (segment 1): length not published, width not published | Segment 1: strike 10°, width 4 km | Segment 2: not published | Segment 3: dip 30°, length 7.5 km | Updated: 2014-09-02T14:44:53.313Z',
+      '**Other finite-fault model:** Code: us10004u1y | Model plane (segment 1): length not published, width not published',
+      '**Other finite-fault model:** Model plane (segment 1): length not published, width not published',
+    ]);
+  });
+
+  it('retires the rupture_* names and gives every model the same fields', () => {
+    expect(Object.keys(faultShape).sort()).toEqual([
+      'model_url',
+      'other_models',
+      'plane_length_km',
+      'plane_width_km',
+      'segments',
+      'version_updated',
+    ]);
+    expect(Object.keys(modelShape()).sort()).toEqual([
+      'code',
+      'model_url',
+      'plane_length_km',
+      'plane_width_km',
+      'segments',
+      'version_updated',
+    ]);
+    expect(Object.keys(segmentShape()).sort()).toEqual(['dip', 'length_km', 'strike', 'width_km']);
+  });
+
+  it('describes the plane as segment 1’s model grid and segment sizes as never summed', () => {
+    for (const field of [faultShape.plane_length_km, faultShape.plane_width_km]) {
+      expect(field.description).toMatch(/segment 1/);
+      expect(field.description).toMatch(/larger than the area that slipped/);
+    }
+    expect(faultShape.segments.description).toMatch(/never sum/i);
+    for (const field of [segmentShape().length_km, segmentShape().width_km]) {
+      expect(field.description).toMatch(/smaller than its model/);
+    }
+  });
+
+  it('parses a two-model projection as a valid EarthquakeDetailSchema value', () => {
+    expect(EarthquakeDetailSchema.parse({ finite_fault: slss })).toStrictEqual({
+      finite_fault: slss,
+    });
+  });
+});
+
+describe('ShakeMap maxima and the event mmi are land values (issue #110)', () => {
+  const shakemapShape = EarthquakeDetailSchema.shape.shakemap.unwrap().shape;
+
+  it.each([
+    ['max_mmi', shakemapShape.max_mmi.description],
+    ['max_pga', shakemapShape.max_pga.description],
+    ['max_pgv', shakemapShape.max_pgv.description],
+    ['mmi', EarthquakeEventSchema.shape.mmi.description],
+  ])('describes %s as the strongest modeled shaking on land', (_field, description) => {
+    expect(description).toMatch(/\bon land\b/);
+    expect(description).toMatch(/offshore .*can be stronger/);
+    expect(description).not.toMatch(/across the ShakeMap grid/);
+  });
+
+  it('describes a null mmi as no ShakeMap or no intensity on land', () => {
+    expect(EarthquakeEventSchema.shape.mmi.description).toMatch(
+      /null if no ShakeMap, no intensity on land, or EMSC/i,
+    );
+  });
+
+  it('labels the ShakeMap maxima on land in content[], published or not', () => {
+    expect(
+      formatEventDetail({ shakemap: { max_mmi: 4.949, max_pga: 0.038, max_pgv: 6.062 } }),
+    ).toContain(
+      '**ShakeMap:** Max MMI on land: 4.949 | Max PGA on land: 0.038 g | Max PGV on land: 6.062 cm/s',
+    );
+    expect(formatEventDetail({ shakemap: { code_version: '4.5.0' } })).toContain(
+      '**ShakeMap:** Max MMI on land: not published | Max PGA on land: not published | Max PGV on land: not published | Code version: 4.5.0',
+    );
+  });
+
+  it('labels the event mmi on land in the Impact line, reported or not', () => {
+    expect(formatEvent({ ...fullEvent, mmi: 4.949 })).toContain(
+      '**Impact:** DYFI reports: 18000 | ShakeMap MMI on land: 4.949 | CDI: 7.1 | Significance: 1539',
+    );
+    expect(formatEvent({ ...fullEvent, mmi: null })).toContain(
+      '**Impact:** DYFI reports: 18000 | CDI: 7.1 | Significance: 1539 | Not reported: ShakeMap MMI on land',
+    );
+  });
+});
+
 describe('EarthquakeDetailSchema — ShakeMap ground-motion units (issue #30)', () => {
   /** Unwrap the optional shakemap group to reach the leaf field schemas. */
   const shakemapShape = EarthquakeDetailSchema.shape.shakemap.unwrap().shape;
@@ -693,7 +838,7 @@ describe('EarthquakeDetailSchema — ShakeMap ground-motion units (issue #30)', 
     // 0.419 is the real maxpga USGS published for us6000tjl2; its ShakeMap
     // info.json declares PGA units "g" and the same 0.419 maximum.
     const text = formatEventDetail({ shakemap: { max_pga: 0.419 } }).join('\n');
-    expect(text).toContain('Max PGA: 0.419 g');
+    expect(text).toContain('Max PGA on land: 0.419 g');
     expect(text).not.toContain('%g');
     expect(text).not.toContain('percent');
   });
@@ -703,15 +848,15 @@ describe('EarthquakeDetailSchema — ShakeMap ground-motion units (issue #30)', 
       shakemap: { max_mmi: 7.999, max_pga: 0.419, max_pgv: 34.851 },
     }).join('\n');
     // info.json units: MMI "intensity" (dimensionless), PGV "cms".
-    expect(text).toContain('Max MMI: 7.999 |');
-    expect(text).toContain('Max PGV: 34.851 cm/s');
+    expect(text).toContain('Max MMI on land: 7.999 |');
+    expect(text).toContain('Max PGV on land: 34.851 cm/s');
     expect(shakemapShape.max_pgv.description).toContain('cm/s');
     expect(shakemapShape.max_mmi.description).not.toContain('cm/s');
   });
 
   it('says a missing max_pga is unpublished rather than appending a unit to nothing', () => {
     const text = formatEventDetail({ shakemap: { max_mmi: 4.2 } }).join('\n');
-    expect(text).toContain('Max PGA: not published |');
+    expect(text).toContain('Max PGA on land: not published |');
     expect(text).not.toContain('not published g');
   });
 });

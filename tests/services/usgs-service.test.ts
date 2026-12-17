@@ -851,8 +851,8 @@ describe('UsgsService.getEvent — product projection (issue #25)', () => {
         review_status: 'reviewed',
       },
       finite_fault: {
-        rupture_length_km: 175,
-        rupture_width_km: 45,
+        plane_length_km: 175,
+        plane_width_km: 45,
         model_url: 'https://earthquake.usgs.gov/…/FFM.geojson',
       },
     });
@@ -950,6 +950,42 @@ describe('UsgsService.getEvent — product projection (issue #25)', () => {
     expect(result.events[0]).not.toHaveProperty('detail');
     expect(result.events[0]).not.toHaveProperty('products');
     vi.unstubAllGlobals();
+  });
+});
+
+describe('UsgsService.getEvent — detail.origin and the at placeholders (issue #112)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** detail.origin of an event whose preferred origin product has these properties. */
+  const detailOrigin = async (source: string, properties: Record<string, string>) => {
+    const feature = makeFeature('us7000t1bu', 5.5);
+    feature.properties.products = { origin: [{ source, properties }] };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(feature)));
+    return (await makeService().getEvent('us7000t1bu', createMockContext() as Context)).detail
+      ?.origin;
+  };
+
+  it('keeps the zero errors of any other network', async () => {
+    expect(
+      await detailOrigin('ak', {
+        'horizontal-error': '0.0',
+        'vertical-error': '0',
+        'azimuthal-gap': '50',
+      }),
+    ).toEqual({ azimuthal_gap_deg: 50, horizontal_error_km: 0, depth_error_km: 0 });
+  });
+
+  it('omits the zero errors an at origin publishes and keeps a real one', async () => {
+    expect(
+      await detailOrigin('at', {
+        'horizontal-error': '0',
+        'vertical-error': '0.0',
+        'azimuthal-gap': '50',
+      }),
+    ).toEqual({ azimuthal_gap_deg: 50 });
+    expect(await detailOrigin('at', { 'horizontal-error': '10', 'vertical-error': '0' })).toEqual({
+      horizontal_error_km: 10,
+    });
   });
 });
 
@@ -1659,6 +1695,263 @@ describe('UsgsService — a record that is not a readable feature fails as malfo
   });
 });
 
+describe('UsgsService.getEvent — finite-fault models and segments (issue #108)', () => {
+  /** Project one event's detail from its trimmed live capture. */
+  async function captureDetail(eventId: string) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(new Response(fixture(`${eventId}.detail.json`))),
+    );
+    const { detail } = await makeService().getEvent(eventId, createMockContext());
+    return detail;
+  }
+
+  /** Project an event carrying these `finite-fault` products, in this order. */
+  async function faultDetail(products: Record<string, unknown>[]) {
+    const feature = makeFeature('us1', 7.5);
+    feature.properties.products = { 'finite-fault': products };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(feature)));
+    const { detail } = await makeService().getEvent('us1', createMockContext());
+    return detail?.finite_fault;
+  }
+
+  it('keeps a model that publishes only its update time to version_updated (nc72282711)', async () => {
+    expect((await captureDetail('nc72282711'))?.finite_fault).toStrictEqual({
+      version_updated: '2014-09-02T14:44:53.313Z',
+    });
+  });
+
+  it('reports segment 1’s model plane and every segment, never a summed size (us6000t7zp)', async () => {
+    expect((await captureDetail('us6000t7zp'))?.finite_fault).toStrictEqual({
+      plane_length_km: 60,
+      plane_width_km: 44,
+      segments: [
+        { strike: 81, dip: 78, length_km: 32.5391, width_km: 22.1413 },
+        { strike: 86.1, dip: 78, length_km: 139.7005, width_km: 29.2753 },
+      ],
+      model_url:
+        'https://earthquake.usgs.gov/product/finite-fault/us6000t7zp_1/us/1785187765755/FFM.geojson',
+      version_updated: '2026-07-27T21:29:25.755Z',
+    });
+  });
+
+  it('keeps three segments in USGS order beside a 55 × 33.6 km plane (us6000u18k)', async () => {
+    const fault = (await captureDetail('us6000u18k'))?.finite_fault;
+    expect(fault).toMatchObject({ plane_length_km: 55, plane_width_km: 33.6 });
+    expect(fault?.segments).toStrictEqual([
+      { strike: 295, dip: 60, length_km: 40.2535, width_km: 15.8694 },
+      { strike: 275, dip: 60, length_km: 30.3908, width_km: 10.4684 },
+      { strike: 295, dip: 60, length_km: 29.7304, width_km: 16.8376 },
+    ]);
+    expect(fault).not.toHaveProperty('other_models');
+  });
+
+  it('lists every further model in other_models, in USGS order (us6000slss)', async () => {
+    expect((await captureDetail('us6000slss'))?.finite_fault).toStrictEqual({
+      plane_length_km: 103.125,
+      plane_width_km: 108.2433,
+      segments: [{ strike: 199.6996, dip: 58.609, length_km: 57.1476, width_km: 49.0934 }],
+      model_url:
+        'https://earthquake.usgs.gov/product/finite-fault/us6000slss_1/us/1775095832508/FFM.geojson',
+      version_updated: '2026-04-02T02:10:32.508Z',
+      other_models: [
+        {
+          code: 'us6000slss_2',
+          plane_length_km: 103.125,
+          plane_width_km: 113.4375,
+          segments: [{ strike: 11.5427, dip: 31.6506, length_km: 43.144, width_km: 62.7218 }],
+          model_url:
+            'https://earthquake.usgs.gov/product/finite-fault/us6000slss_2/us/1775095739998/FFM.geojson',
+          version_updated: '2026-04-02T02:08:59.998Z',
+        },
+      ],
+    });
+  });
+
+  it('keeps an older-schema product as an other model with only what it publishes (us10004u1y)', async () => {
+    const fault = await faultDetail([
+      {
+        code: 'us10004u1y_1',
+        updateTime: 1543962613007,
+        properties: {
+          'model-length': '250.0000',
+          'model-width': '45.0000',
+          segments: '1',
+          'segment-1-strike': '274.0000',
+          'segment-1-dip': '84.0000',
+          'subfault-1-length': '63.6167',
+          'subfault-1-width': '25.4938',
+        },
+      },
+      {
+        code: 'us10004u1y',
+        updateTime: 1486511353268,
+        properties: {
+          numsegments1: '1',
+          numsegments2: '1',
+          strike11: '274.0',
+          strike12: '5.0',
+          dip11: '84.0',
+          dip12: '79.0',
+        },
+      },
+      { code: 'us10004u1y_2', properties: { segments: '1', 'segment-1-strike': '5' } },
+    ]);
+    expect(fault).toStrictEqual({
+      plane_length_km: 250,
+      plane_width_km: 45,
+      segments: [{ strike: 274, dip: 84, length_km: 63.6167, width_km: 25.4938 }],
+      version_updated: '2018-12-04T22:30:13.007Z',
+      other_models: [
+        { code: 'us10004u1y', version_updated: '2017-02-07T23:49:13.268Z' },
+        { code: 'us10004u1y_2', segments: [{ strike: 5 }] },
+      ],
+    });
+  });
+
+  it.each([
+    [
+      'a segment whose sizes are "nan" keeps its strike and dip (us6000exs5)',
+      {
+        segments: '1',
+        'segment-1-strike': '173.0000',
+        'segment-1-dip': '86.0000',
+        'subfault-1-length': 'nan',
+        'subfault-1-width': 'nan',
+      },
+      [{ strike: 173, dip: 86 }],
+    ],
+    [
+      'a segment publishing no value keeps its place between the others',
+      {
+        segments: '3',
+        'segment-1-strike': '10',
+        'subfault-1-width': '4',
+        'segment-3-dip': '30',
+        'subfault-3-length': '7.5',
+      },
+      [{ strike: 10, width_km: 4 }, {}, { dip: 30, length_km: 7.5 }],
+    ],
+    [
+      'values numbered past the published count are not segments',
+      { segments: '1', 'segment-1-dip': '45', 'segment-2-dip': '50' },
+      [{ dip: 45 }],
+    ],
+  ])('%s', async (_name, properties, segments) => {
+    const fault = await faultDetail([{ properties: { 'model-length': '20', ...properties } }]);
+    expect(fault).toStrictEqual({ plane_length_km: 20, segments });
+  });
+
+  it.each([
+    ['absent', undefined],
+    ['zero', '0'],
+    ['fractional', '1.5'],
+    ['negative', '-1'],
+    ['not a number', 'nan'],
+  ])('publishes no segments when the count is %s', async (_name, count) => {
+    const fault = await faultDetail([
+      {
+        properties: {
+          'model-width': '12',
+          ...(count === undefined ? {} : { segments: count }),
+          'segment-1-strike': '90',
+          'subfault-1-length': '5',
+        },
+      },
+    ]);
+    expect(fault).toStrictEqual({ plane_width_km: 12 });
+  });
+});
+
+describe('UsgsService — ShakeMap maxima stay the land-only summary values (issue #110)', () => {
+  /** Normalize one event from its trimmed live capture. */
+  async function capture(eventId: string) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(new Response(fixture(`${eventId}.detail.json`))),
+    );
+    return await makeService().getEvent(eventId, createMockContext());
+  }
+
+  it('reports the land maxima, not the grid maxima offshore shaking exceeds (us7000pcdl)', async () => {
+    // The capture also publishes maxmmi-grid 8.631, maxpga-grid 0.706, and maxpgv-grid 88.701.
+    const { event, detail } = await capture('us7000pcdl');
+    expect(event.mmi).toBe(4.949);
+    expect(detail?.shakemap).toMatchObject({ max_mmi: 4.949, max_pga: 0.038, max_pgv: 6.062 });
+  });
+
+  it('reports no maxima when the land values are "nan", though the grid has some (us6000ud6h)', async () => {
+    const { event, detail } = await capture('us6000ud6h');
+    expect(event.mmi).toBeNull();
+    expect(detail?.shakemap).toStrictEqual({
+      code_version: '4.5.0',
+      version: 6,
+      version_updated: '2026-12-16T21:10:09.876Z',
+      review_status: 'automatic',
+      process_time: '2026-12-16T21:09:26.000Z',
+      intensity_map_url:
+        'https://earthquake.usgs.gov/product/shakemap/us6000ud6h/us/1797455409876/download/intensity.jpg',
+    });
+  });
+});
+
+describe('UsgsService.getEvent — notices and observed impact (issue #109)', () => {
+  /** One lookup over a capture, recording every requested URL. */
+  async function lookup(detail: object) {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json(detail));
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await makeService().getEvent((detail as { id: string }).id, createMockContext());
+    return { result, requests: fetchMock.mock.calls.length };
+  }
+  /** A detail capture, named by its fixture prefix. */
+  const capture = (name: string) => JSON.parse(fixture(`${name}.detail.json`));
+
+  it('projects the us6000t7zp notice and observed impact from the event lookup alone', async () => {
+    const { result, requests } = await lookup(capture('us6000t7zp.text-products'));
+    expect(requests).toBe(1);
+    expect(Object.keys(result.detail ?? {})).toEqual(['origin', 'notices', 'observed_impact']);
+    expect(result.detail?.notices).toEqual([
+      {
+        text: expect.stringMatching(
+          /^The location of the mainshock was updated .* The true location uncertainty is likely greater than the calculated 6 km \(https:\/\/earthquake\.usgs\.gov\/earthquakes\/eventpage\/us6000t7zp\/origin\/detail\) because /,
+        ),
+        version_updated: '2026-07-28T19:02:38.148Z',
+        review_status: 'Reviewed',
+      },
+    ]);
+    expect(result.detail?.observed_impact).toEqual({
+      text: expect.stringMatching(
+        /^As of August 24, 2026, at least 6,500 people killed .*Martinique\.$/,
+      ),
+      version_updated: '2026-09-04T15:40:50.040Z',
+    });
+  });
+
+  it('projects the us6000u18k observed impact, trimmed of its trailing line breaks', async () => {
+    const detail = capture('us6000u18k');
+    detail.properties.products['impact-text'] = JSON.parse(fixture('us6000u18k.impact-text.json'));
+    const { result, requests } = await lookup(detail);
+    expect(requests).toBe(1);
+    expect(result.detail?.observed_impact?.text).toBe(
+      'One person killed by a landslide at Macaracas, one killed at Panama City and another at Santiago de Veraguas. At least 27 people injured; 3,390 homes destroyed and 13,985 damaged; 700 public buildings, 18 roads and 12 bridges damaged; several landslides and power and water outages occurred throughout Panama. Thirty buildings damaged in the indigenous regions of Guna Yala and Ngabe-Bugle. Some houses and 800 m of road damaged in Antioquia, Colombia. Maximum intensity IX. A small tsunami inundated homes and destroyed agricultural land along the coast of Isla Canas.',
+    );
+    expect(result.detail).not.toHaveProperty('notices');
+  });
+
+  it('leaves both absent, without fetching, when the text sits only at a URL', async () => {
+    const detail = capture('us6000t7zp.text-products');
+    const products = detail.properties.products;
+    for (const type of ['general-header', 'impact-text']) {
+      const entry = products[type][0].contents[''];
+      delete entry.bytes;
+      entry.url = `https://earthquake.usgs.gov/product/${type}/us6000t7zp/us/1/text.html`;
+    }
+    const { result, requests } = await lookup(detail);
+    expect(requests).toBe(1);
+    expect(Object.keys(result.detail ?? {})).toEqual(['origin']);
+  });
+});
+
 describe("UsgsService — USGS's mmi 0 placeholder is not an intensity (issue #63)", () => {
   /** us7000ttxz: USGS publishes `mmi: 0` because its ShakeMap's `maxmmi` is "nan". */
   const placeholderPage = fixture('us7000ttxz.search.json');
@@ -1673,7 +1966,7 @@ describe("UsgsService — USGS's mmi 0 placeholder is not an intensity (issue #6
     const { events } = await makeService().searchEvents({ limit: 10 }, createMockContext());
     expect(events[0]?.mmi).toBeNull();
     expect(impactLine(events[0])).toBe(
-      '**Impact:** Significance: 630 | Not reported: DYFI felt reports, ShakeMap MMI, CDI',
+      '**Impact:** Significance: 630 | Not reported: DYFI felt reports, ShakeMap MMI on land, CDI',
     );
   });
 
@@ -1715,7 +2008,7 @@ describe("UsgsService — USGS's mmi 0 placeholder is not an intensity (issue #6
     const { events } = await makeService().searchEvents({ limit: 10 }, createMockContext());
     expect(events[0]?.mmi).toBe(mmi);
     expect(impactLine(events[0])).toBe(
-      `**Impact:** ShakeMap MMI: ${mmi} | Significance: 630 | Not reported: DYFI felt reports, CDI`,
+      `**Impact:** ShakeMap MMI on land: ${mmi} | Significance: 630 | Not reported: DYFI felt reports, CDI`,
     );
   });
 

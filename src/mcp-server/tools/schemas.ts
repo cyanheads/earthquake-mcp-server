@@ -58,7 +58,7 @@ export const EarthquakeEventSchema = z.object({
     .number()
     .nullable()
     .describe(
-      'Maximum ShakeMap Modified Mercalli intensity (1–12); null if no computed ShakeMap intensity or EMSC.',
+      'Strongest ShakeMap Modified Mercalli intensity modeled on land (1–12); shaking offshore can be stronger. Null if no ShakeMap, no intensity on land, or EMSC.',
     ),
   alert: z
     .enum(['green', 'yellow', 'orange', 'red'])
@@ -124,6 +124,19 @@ const NodalPlaneSchema = z.object({
     .describe('Slip direction, degrees (-180..180): ~90 reverse, ~-90 normal, ~0/180 strike-slip.'),
 });
 
+/** The nodal planes present in `[plane 1, plane 2]`, each labeled by its position. */
+function formatNodalPlanes(
+  planes: readonly (z.infer<typeof NodalPlaneSchema> | undefined)[],
+): string[] {
+  return planes.flatMap((plane, index) =>
+    plane
+      ? [
+          `Nodal plane ${index + 1}: strike ${plane.strike}°, dip ${plane.dip}°, rake ${plane.rake}°`,
+        ]
+      : [],
+  );
+}
+
 /** Per-hazard aggregate hazard and population exposure estimates from a `ground-failure` product. */
 const GroundFailureHazardSchema = z.object({
   aggregate_hazard: z
@@ -154,6 +167,70 @@ const ProductVersionUpdatedSchema = z
   .string()
   .optional()
   .describe('Selected product publication time, ISO 8601 UTC.');
+
+/** One fault segment of a finite-fault model, as USGS publishes it. */
+const FiniteFaultSegmentSchema = z
+  .object({
+    strike: z.number().optional().describe('Segment strike, degrees clockwise from north.'),
+    dip: z.number().optional().describe('Segment dip, degrees from horizontal.'),
+    length_km: z
+      .number()
+      .optional()
+      .describe(
+        "USGS's published length of this segment along strike, km; smaller than its model plane.",
+      ),
+    width_km: z
+      .number()
+      .optional()
+      .describe(
+        "USGS's published width of this segment down dip, km; smaller than its model plane.",
+      ),
+  })
+  .describe('One fault segment, with the values USGS published for it.');
+
+/** Fields every finite-fault model carries, the first one and each in `other_models`. */
+const finiteFaultModelFields = {
+  version_updated: ProductVersionUpdatedSchema,
+  plane_length_km: z
+    .number()
+    .optional()
+    .describe(
+      "Length along strike of segment 1's model plane, km: the grid USGS inverted over, larger than the area that slipped. Not a rupture length.",
+    ),
+  plane_width_km: z
+    .number()
+    .optional()
+    .describe(
+      "Width down dip of segment 1's model plane, km: the grid USGS inverted over, larger than the area that slipped.",
+    ),
+  segments: z
+    .array(FiniteFaultSegmentSchema)
+    .optional()
+    .describe(
+      'Fault segments in USGS order, segment 1 first; an empty entry is a segment USGS published no value for. Segments can lie end to end or stack down dip, so never sum their lengths or widths.',
+    ),
+  model_url: z.string().optional().describe('URL of the finite-fault model file.'),
+};
+
+type FiniteFaultModelOutput = z.infer<z.ZodObject<typeof finiteFaultModelFields>>;
+
+const EventTextField = z
+  .string()
+  .describe(
+    'Plain text. Published plain text is kept as is; HTML is converted, with headings and paragraphs separated by blank lines, list items starting "- ", superscript letters and digits starting "^", and link and image URLs in parentheses after their text.',
+  );
+
+/** One USGS text product's text, with the version it came from. */
+export const EventTextSchema = z.object({
+  text: EventTextField,
+  version_updated: ProductVersionUpdatedSchema,
+  review_status: z
+    .string()
+    .optional()
+    .describe('Review state published for this text, e.g. "Reviewed".'),
+});
+
+type EventTextOutput = z.infer<typeof EventTextSchema>;
 
 /**
  * Curated projection of the analysis products USGS attaches to a single-event
@@ -192,13 +269,20 @@ export const EarthquakeDetailSchema = z.object({
         .number()
         .optional()
         .describe(
-          'Maximum modeled shaking intensity across the ShakeMap grid (Modified Mercalli).',
+          'Strongest modeled shaking intensity on land (Modified Mercalli); shaking offshore can be stronger.',
         ),
       max_pga: z
         .number()
         .optional()
-        .describe('Maximum modeled peak ground acceleration, g (fraction of standard gravity).'),
-      max_pgv: z.number().optional().describe('Maximum modeled peak ground velocity, cm/s.'),
+        .describe(
+          'Strongest modeled peak ground acceleration on land, g (fraction of standard gravity); shaking offshore can be stronger.',
+        ),
+      max_pgv: z
+        .number()
+        .optional()
+        .describe(
+          'Strongest modeled peak ground velocity on land, cm/s; shaking offshore can be stronger.',
+        ),
       intensity_map_url: z
         .string()
         .optional()
@@ -230,7 +314,9 @@ export const EarthquakeDetailSchema = z.object({
       percent_double_couple: z
         .number()
         .optional()
-        .describe('Double-couple fraction of the preferred tensor, as published (0–1).'),
+        .describe(
+          'Double-couple share of the preferred tensor, as published: usually a 0–1 fraction; some tensors (recent NN ones) publish a percentage, so read a value above 1 as a percent.',
+        ),
       source: z
         .string()
         .optional()
@@ -252,7 +338,9 @@ export const EarthquakeDetailSchema = z.object({
         .describe('Product supplying the returned nodal plane or planes.'),
     })
     .optional()
-    .describe('Focal mechanism, if available.'),
+    .describe(
+      'Focal mechanism, if available. Request the moment_tensors include for every contributed tensor.',
+    ),
   ground_failure: z
     .object({
       version_updated: ProductVersionUpdatedSchema,
@@ -315,19 +403,40 @@ export const EarthquakeDetailSchema = z.object({
     .describe('Preferred origin location quality, if available.'),
   finite_fault: z
     .object({
-      version_updated: ProductVersionUpdatedSchema,
-      rupture_length_km: z
-        .number()
+      ...finiteFaultModelFields,
+      other_models: z
+        .array(
+          z
+            .object({
+              code: z
+                .string()
+                .optional()
+                .describe('USGS product code of this model, e.g. "us6000slss_2".'),
+              ...finiteFaultModelFields,
+            })
+            .describe('One further finite-fault model, with the same fields as the first.'),
+        )
         .optional()
-        .describe('Modeled rupture length along strike, in kilometers.'),
-      rupture_width_km: z
-        .number()
-        .optional()
-        .describe('Modeled rupture width down dip, in kilometers.'),
-      model_url: z.string().optional().describe('URL of the finite-fault rupture model file.'),
+        .describe(
+          'Every further finite-fault model USGS filed for the event, in USGS order; absent when it filed one.',
+        ),
     })
     .optional()
-    .describe('Finite-fault rupture model for large events, if available.'),
+    .describe(
+      'Finite-fault slip model for large events, if available: the first model USGS lists, with any others in other_models.',
+    ),
+  notices: z
+    .array(EventTextSchema.describe('One USGS notice.'))
+    .optional()
+    .describe(
+      "USGS's notices about the event, in USGS order: what it was (explosion, landslide, sonic boom), a location or magnitude caveat, or a related event.",
+    ),
+  observed_impact: z
+    .object({ text: EventTextField, version_updated: ProductVersionUpdatedSchema })
+    .optional()
+    .describe(
+      "Reported casualties and damage as USGS summarizes them, separate from PAGER's estimates.",
+    ),
 });
 
 /** Inferred from EarthquakeDetailSchema — the product projection for a single event. */
@@ -371,6 +480,25 @@ function jsonBlock(value: object): string[] {
 
 function link(url: string): string {
   return /[\r\n\0]/.test(url) ? literalText(JSON.stringify(url)) : markdownLink(url, url);
+}
+
+/** Render a finite-fault model's plane, each segment in USGS order, and its provenance. */
+function formatFiniteFaultModel(model: FiniteFaultModelOutput): string {
+  const parts = [
+    `Model plane (segment 1): length ${detailValue(model.plane_length_km, ' km')}, width ${detailValue(model.plane_width_km, ' km')}`,
+    ...(model.segments ?? []).map((segment, index) => {
+      const values = [
+        segment.strike !== undefined ? `strike ${segment.strike}°` : undefined,
+        segment.dip !== undefined ? `dip ${segment.dip}°` : undefined,
+        segment.length_km !== undefined ? `length ${segment.length_km} km` : undefined,
+        segment.width_km !== undefined ? `width ${segment.width_km} km` : undefined,
+      ].filter((value) => value !== undefined);
+      return `Segment ${index + 1}: ${values.length > 0 ? values.join(', ') : 'not published'}`;
+    }),
+  ];
+  if (model.version_updated) parts.push(`Updated: ${literalText(model.version_updated)}`);
+  if (model.model_url) parts.push(`Model: ${link(model.model_url)}`);
+  return parts.join(' | ');
 }
 
 /** Render one ground-failure hazard's overall alert and underlying hazard/population estimates. */
@@ -433,9 +561,9 @@ export function formatEventDetail(detail: EarthquakeDetailOutput | undefined): s
   const shakemap = detail.shakemap;
   if (shakemap) {
     lines.push(
-      `**ShakeMap:** Max MMI: ${detailValue(shakemap.max_mmi)} | ` +
-        `Max PGA: ${detailValue(shakemap.max_pga, ' g')} | ` +
-        `Max PGV: ${detailValue(shakemap.max_pgv, ' cm/s')}` +
+      `**ShakeMap:** Max MMI on land: ${detailValue(shakemap.max_mmi)} | ` +
+        `Max PGA on land: ${detailValue(shakemap.max_pga, ' g')} | ` +
+        `Max PGV on land: ${detailValue(shakemap.max_pgv, ' cm/s')}` +
         (shakemap.version !== undefined ? ` | Revision: ${shakemap.version}` : '') +
         (shakemap.version_updated ? ` | Updated: ${literalText(shakemap.version_updated)}` : '') +
         (shakemap.process_time ? ` | Processed: ${literalText(shakemap.process_time)}` : '') +
@@ -457,13 +585,7 @@ export function formatEventDetail(detail: EarthquakeDetailOutput | undefined): s
 
   const tensor = detail.moment_tensor;
   if (tensor) {
-    const planes = [tensor.nodal_plane_1, tensor.nodal_plane_2]
-      .map((plane, index) =>
-        plane
-          ? `Nodal plane ${index + 1}: strike ${plane.strike}°, dip ${plane.dip}°, rake ${plane.rake}°`
-          : undefined,
-      )
-      .filter((text) => text != null);
+    const planes = formatNodalPlanes([tensor.nodal_plane_1, tensor.nodal_plane_2]);
     const provenance = tensor.nodal_planes_from;
     if (provenance) {
       const attribution: string[] = [provenance.product];
@@ -491,7 +613,7 @@ export function formatEventDetail(detail: EarthquakeDetailOutput | undefined): s
       if (tensor.magnitude_type !== undefined)
         metadata.push(`Magnitude type: ${literalText(tensor.magnitude_type)}`);
       if (tensor.percent_double_couple !== undefined) {
-        metadata.push(`Double-couple fraction: ${tensor.percent_double_couple}`);
+        metadata.push(`Double-couple: ${tensor.percent_double_couple}`);
       }
       if (tensor.source !== undefined)
         metadata.push(`Tensor source: ${literalText(tensor.source)}`);
@@ -533,15 +655,38 @@ export function formatEventDetail(detail: EarthquakeDetailOutput | undefined): s
 
   const fault = detail.finite_fault;
   if (fault) {
+    lines.push(`**Finite fault:** ${formatFiniteFaultModel(fault)}`);
+    for (const model of fault.other_models ?? []) {
+      lines.push(
+        `**Other finite-fault model:** ${model.code !== undefined ? `Code: ${literalText(model.code)} | ` : ''}${formatFiniteFaultModel(model)}`,
+      );
+    }
+  }
+
+  if (detail.notices) lines.push(...formatTexts('USGS notice', detail.notices));
+  if (detail.observed_impact) {
     lines.push(
-      `**Finite fault:** Rupture length: ${detailValue(fault.rupture_length_km, ' km')} | ` +
-        `Rupture width: ${detailValue(fault.rupture_width_km, ' km')}` +
-        (fault.version_updated ? ` | Updated: ${literalText(fault.version_updated)}` : '') +
-        (fault.model_url ? ` | Model: ${link(fault.model_url)}` : ''),
+      ...formatTexts('Observed impact (reported, not PAGER estimates)', [detail.observed_impact]),
     );
   }
 
   return lines;
+}
+
+/**
+ * Each USGS text as a paragraph of its own under a label line carrying its version, so a
+ * CommonMark or GFM parse reads the text back exactly: a GFM autolink would run a URL that
+ * ends a line on through the hard break's backslash.
+ */
+function formatTexts(label: string, entries: readonly EventTextOutput[]): string[] {
+  return entries.flatMap((entry, index) => {
+    const meta = segments([
+      ['Updated', entry.version_updated],
+      ['Review status', entry.review_status],
+    ]);
+    const name = entries.length > 1 ? `${label} ${index + 1} of ${entries.length}` : label;
+    return ['', `**${name}**${meta ? ` (${meta})` : ''}`, '', literalFilterText(entry.text)];
+  });
 }
 
 /** Format a single earthquake event as markdown lines. Renders all schema fields for format-parity. */
@@ -605,8 +750,8 @@ export function formatEvent(event: EarthquakeEventOutput): string[] {
   const notReported: string[] = [];
   if (event.felt !== null) impactParts.push(`DYFI reports: ${event.felt}`);
   else notReported.push('DYFI felt reports');
-  if (event.mmi !== null) impactParts.push(`ShakeMap MMI: ${event.mmi}`);
-  else notReported.push('ShakeMap MMI');
+  if (event.mmi !== null) impactParts.push(`ShakeMap MMI on land: ${event.mmi}`);
+  else notReported.push('ShakeMap MMI on land');
   if (event.cdi !== null) impactParts.push(`CDI: ${event.cdi}`);
   else notReported.push('CDI');
   if (event.significance !== null) impactParts.push(`Significance: ${event.significance}`);
@@ -638,6 +783,10 @@ export const EventOriginSchema = z
       ),
     magnitude: z.number().optional().describe('Magnitude published with this origin.'),
     magnitude_type: z.string().optional().describe('Magnitude type, e.g. mww, mb, Mi.'),
+    magnitude_error: z
+      .number()
+      .optional()
+      .describe('Uncertainty of magnitude as published, magnitude units.'),
     review_status: z.string().optional().describe('Review status as published by the network.'),
     evaluation_status: z.string().optional().describe('QuakeML evaluation status, e.g. final.'),
     num_stations_used: z.number().optional().describe('Stations used in the location.'),
@@ -658,6 +807,13 @@ export const EventMagnitudeSchema = z
   .object({
     type: z.string().optional().describe('Magnitude type, e.g. Mww, mb, Ml.'),
     value: z.number().optional().describe('Magnitude value.'),
+    uncertainty: z
+      .number()
+      .optional()
+      .describe(
+        'Uncertainty of value as published, magnitude units. One without confidence_level is not directly comparable with one that has it.',
+      ),
+    confidence_level: z.number().optional().describe('Confidence level of uncertainty, percent.'),
     station_count: z.number().optional().describe('Stations used for this magnitude.'),
     evaluation_mode: z
       .string()
@@ -668,6 +824,47 @@ export const EventMagnitudeSchema = z
     is_preferred: z.boolean().describe("True for the document's preferred magnitude."),
   })
   .describe('One event-level magnitude solution.');
+
+/** One contributed moment-tensor solution. */
+export const EventMomentTensorSchema = z
+  .object({
+    source: z.string().optional().describe('Network that filed this moment-tensor product.'),
+    solution_source: z
+      .string()
+      .optional()
+      .describe(
+        'Who computed the solution, as published (e.g. us, gcmt, NC); can differ from source.',
+      ),
+    code: z
+      .string()
+      .optional()
+      .describe('Product code. One solution can be filed under two codes; both rows are kept.'),
+    is_preferred: z
+      .boolean()
+      .describe('True for the preferred tensor, listed first: the one detail.moment_tensor reads.'),
+    magnitude: z.number().optional().describe('Magnitude derived from this tensor.'),
+    magnitude_type: z
+      .string()
+      .optional()
+      .describe('Derived magnitude type as published, e.g. Mww, Mwc, Mwb, Mwr, Mw.'),
+    derived_depth_km: z.number().optional().describe('Centroid depth of this solution, km.'),
+    scalar_moment_nm: z.number().optional().describe('Scalar seismic moment, newton-metres.'),
+    percent_double_couple: z
+      .number()
+      .optional()
+      .describe(
+        'Double-couple share as published: usually a 0–1 fraction; some tensors (recent NN ones) publish a percentage, so read a value above 1 as a percent.',
+      ),
+    nodal_plane_1: NodalPlaneSchema.optional().describe(
+      'First nodal plane, if strike, dip, and rake are all published; either plane may be the fault.',
+    ),
+    nodal_plane_2: NodalPlaneSchema.optional().describe(
+      'Second nodal plane, if strike, dip, and rake are all published.',
+    ),
+    review_status: z.string().optional().describe('Review status as published, e.g. reviewed.'),
+    version_updated: z.string().optional().describe('Product publication time, ISO 8601 UTC.'),
+  })
+  .describe('One contributed moment-tensor solution.');
 
 /** One phase arrival on the preferred origin. */
 export const EventArrivalSchema = z
@@ -908,6 +1105,7 @@ export const UnavailableIncludeSchema = z
 
 type EventOrigin = z.infer<typeof EventOriginSchema>;
 type EventMagnitude = z.infer<typeof EventMagnitudeSchema>;
+type EventMomentTensor = z.infer<typeof EventMomentTensorSchema>;
 type EventArrival = z.infer<typeof EventArrivalSchema>;
 type AftershockForecastOutput = z.infer<typeof AftershockForecastSchema>;
 type AftershockForecastRevisionOutput = z.infer<typeof AftershockForecastsSchema>[number];
@@ -923,9 +1121,11 @@ interface EventIncludesOutput {
   arrivals?: EventArrival[] | undefined;
   dyfi_places?: DyfiPlacesOutput | undefined;
   magnitudes?: EventMagnitude[] | undefined;
+  moment_tensors?: EventMomentTensor[] | undefined;
   origins?: EventOrigin[] | undefined;
   pager?: PagerEstimatesOutput | undefined;
   pager_versions?: PagerVersionSummaryOutput[] | undefined;
+  summary?: EventTextOutput[] | undefined;
   unavailable_includes?: UnavailableInclude[] | undefined;
 }
 
@@ -976,6 +1176,7 @@ function formatOrigin(origin: EventOrigin): string {
     ['Depth type', origin.depth_type],
     ['Magnitude', origin.magnitude],
     ['Magnitude type', origin.magnitude_type],
+    ['Magnitude error', origin.magnitude_error],
     ['Review status', origin.review_status],
     ['Evaluation status', origin.evaluation_status],
     ['Stations used', origin.num_stations_used],
@@ -989,6 +1190,34 @@ function formatOrigin(origin: EventOrigin): string {
   return body ? `${head}: ${body}` : head;
 }
 
+function formatMomentTensor(tensor: EventMomentTensor): string {
+  const tags = [
+    tensor.source === undefined ? undefined : `source ${literalText(tensor.source)}`,
+    tensor.solution_source === undefined
+      ? undefined
+      : `solution source ${literalText(tensor.solution_source)}`,
+    tensor.code === undefined ? undefined : `code ${literalText(tensor.code)}`,
+    tensor.is_preferred ? 'preferred' : undefined,
+  ].filter((tag) => tag != null);
+  const head = `- **${literalText(tensor.magnitude_type ?? 'moment tensor')}**${tags.length > 0 ? ` (${tags.join(', ')})` : ''}`;
+  const body = [
+    segments([
+      ['Magnitude', tensor.magnitude],
+      ['Derived depth', tensor.derived_depth_km, ' km'],
+      ['Scalar moment', tensor.scalar_moment_nm, ' N·m'],
+      ['Double-couple', tensor.percent_double_couple],
+    ]),
+    ...formatNodalPlanes([tensor.nodal_plane_1, tensor.nodal_plane_2]),
+    segments([
+      ['Review status', tensor.review_status],
+      ['Updated', tensor.version_updated],
+    ]),
+  ]
+    .filter((part) => part.length > 0)
+    .join(' | ');
+  return body ? `${head}: ${body}` : head;
+}
+
 function formatMagnitude(magnitude: EventMagnitude): string {
   const name = [magnitude.type, magnitude.value]
     .filter((part) => part !== undefined)
@@ -996,6 +1225,8 @@ function formatMagnitude(magnitude: EventMagnitude): string {
     .join(' ');
   const head = `- **${name || 'magnitude'}**${magnitude.is_preferred ? ' (preferred)' : ''}`;
   const body = segments([
+    ['Uncertainty', magnitude.uncertainty],
+    ['Confidence level', magnitude.confidence_level, '%'],
     ['Stations', magnitude.station_count],
     ['Evaluation mode', magnitude.evaluation_mode],
     ['Evaluation status', magnitude.evaluation_status],
@@ -1088,6 +1319,14 @@ export function formatEventIncludes(result: EventIncludesOutput): string[] {
     if (result.magnitudes.length === 0)
       lines.push('_The phase-data document lists no magnitudes._');
     lines.push(...result.magnitudes.map(formatMagnitude));
+  }
+
+  if (result.moment_tensors) {
+    lines.push(
+      '',
+      `### Moment tensors (${result.moment_tensors.length}, preferred first)`,
+      ...result.moment_tensors.map(formatMomentTensor),
+    );
   }
 
   if (result.arrivals) {
@@ -1219,6 +1458,14 @@ export function formatEventIncludes(result: EventIncludesOutput): string[] {
         ),
       );
     }
+  }
+
+  if (result.summary) {
+    lines.push(
+      '',
+      `### USGS summary (${result.summary.length})`,
+      ...formatTexts('Summary', result.summary),
+    );
   }
 
   if (result.unavailable_includes) {

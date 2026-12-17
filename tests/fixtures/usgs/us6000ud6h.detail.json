@@ -1,0 +1,92 @@
+{
+  "type": "Feature",
+  "properties": {
+    "mag": 6.4,
+    "place": "Mauritius - Reunion region",
+    "time": 1795518373590,
+    "updated": 1797455747944,
+    "tz": null,
+    "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us6000ud6h",
+    "felt": null,
+    "cdi": null,
+    "mmi": 0,
+    "alert": "green",
+    "status": "reviewed",
+    "tsunami": 0,
+    "sig": 630,
+    "net": "us",
+    "code": "6000ud6h",
+    "ids": ",usauto6000ud6h,attp06uq,us6000ud6h,",
+    "sources": ",usauto,at,us,",
+    "types": ",internal-moment-tensor,internal-origin,losspager,moment-tensor,origin,phase-data,shakemap,",
+    "nst": 169,
+    "dmin": 2.976,
+    "rms": 0.35,
+    "gap": 33,
+    "magType": "mww",
+    "type": "earthquake",
+    "title": "M 6.4 - Mauritius - Reunion region",
+    "products": {
+      "shakemap": [
+        {
+          "id": "urn:usgs-product:us:shakemap:us6000ud6h:1797455409876",
+          "type": "shakemap",
+          "code": "us6000ud6h",
+          "source": "us",
+          "updateTime": 1797455409876,
+          "status": "UPDATE",
+          "properties": {
+            "depth": "10.0",
+            "event-description": "USGS NEIC ShakeMap",
+            "event-type": "ACTUAL",
+            "eventsource": "us",
+            "eventsourcecode": "6000ud6h",
+            "eventtime": "2026-11-24T11:06:13.590Z",
+            "gmice": "WGRW12",
+            "latitude": "-17.7384",
+            "longitude": "65.6899",
+            "magnitude": "6.4",
+            "map-status": "automatic",
+            "maximum-latitude": "-16.7",
+            "maximum-longitude": "66.773",
+            "maxmmi": "nan",
+            "maxmmi-grid": "7.663",
+            "maxpga": "nan",
+            "maxpga-grid": "0.524",
+            "maxpgv": "nan",
+            "maxpgv-grid": "38.914",
+            "maxpsa03": "nan",
+            "maxpsa03-grid": "1.03",
+            "maxpsa10": "nan",
+            "maxpsa10-grid": "0.338",
+            "maxpsa30": "nan",
+            "maxpsa30-grid": "0.063",
+            "minimum-latitude": "-18.768",
+            "minimum-longitude": "64.592",
+            "pdl-client-version": "Version 3.6.0 2026-08-20",
+            "process-timestamp": "2026-12-16T21:09:26Z",
+            "review-status": "automatic",
+            "reviewed-origin": "True",
+            "shakemap-code-version": "4.5.0",
+            "version": "6"
+          },
+          "preferredWeight": 233,
+          "contents": {
+            "download/intensity.jpg": {
+              "contentType": "image/jpeg",
+              "lastModified": 1797455406000,
+              "length": 76694,
+              "url": "https://earthquake.usgs.gov/product/shakemap/us6000ud6h/us/1797455409876/download/intensity.jpg",
+              "sha256": "NJhX2xmqfcHXf8LMY+ecM2dIAc3lh1FERVkzuWqANXU="
+            }
+          }
+        }
+      ]
+    }
+  },
+  "geometry": {
+    "type": "Point",
+    "coordinates": [65.6899, -17.7384, 10]
+  },
+  "id": "us6000ud6h"
+}

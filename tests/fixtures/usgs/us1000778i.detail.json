@@ -1,0 +1,193 @@
+{
+  "type": "Feature",
+  "properties": {
+    "mag": 7.8,
+    "place": "53 km NNE of Amberley, New Zealand",
+    "time": 1479034976340,
+    "updated": 1713352119657,
+    "tz": null,
+    "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us1000778i",
+    "felt": 604,
+    "cdi": 9.1,
+    "mmi": 8.539,
+    "alert": "orange",
+    "status": "reviewed",
+    "tsunami": 1,
+    "sig": 1550,
+    "net": "us",
+    "code": "1000778i",
+    "ids": ",at00ogkuoy,us1000778i,iscgem615035032,atlas20161113110256,",
+    "sources": ",at,us,iscgem,atlas,",
+    "types": ",cap,dyfi,finite-fault,general-link,general-text,ground-failure,impact-link,impact-text,losspager,moment-tensor,origin,phase-data,poster,scitech-link,shakemap,trump-shakemap,",
+    "nst": null,
+    "dmin": 0.481,
+    "rms": 0.56,
+    "gap": 21,
+    "magType": "mww",
+    "type": "earthquake",
+    "title": "M 7.8 - 53 km NNE of Amberley, New Zealand",
+    "products": {
+      "general-text": [
+        {
+          "indexid": 9490850,
+          "indexTime": 1609372122895,
+          "id": "urn:usgs-product:admin:general-text:us1000778i-1479838099163:1555365336454",
+          "type": "general-text",
+          "code": "us1000778i-1479838099163",
+          "source": "admin",
+          "updateTime": 1555365336454,
+          "status": "UPDATE",
+          "properties": {
+            "eventsource": "us",
+            "eventsourcecode": "1000778i",
+            "original-signature": "hj5Np75+T4b5av3pvRiPM+2io1acTiSHv7hxqYqo9EzKV3R3vPl+O6IfOWSPepkZOq6bDD1HWyETL+03kDgUNVvW8AvV/wwDSLoJXKlNfQFPtANEhQxyun1Quadg+pGOnYD/eIMNLxYUcyc+9yfGEPuAGpmoJ4syH4aC7FoKr1d5DQ7PNXE+q8+3/fdA44RO8q223H+BwQOmfwYb/EkHoYGEiBN5xH1ZragCp8KVP0/yD6/GY58774hTdQzUTcOWO/a2u/kBQriSOHqsb04mfXzmfcSzZq4mqDMvgrjLo8R749XT697rKOw59+gzAcBwrw/qpElYgvnnMO4BiB3jWLfcnROTdOnp/X84jovYc/bTT7jGaEX4GZROSpJ07q7AUvnEh2cjmCsXbBaFp8f/v4Abi5QTgUL4350hz8KLJ9lfp0pHxVfQRAH6k4Byk4Xa5CjILiMMQj6P75wItNA60GDHhteWjS2aQUKDILy1dQHNQXc6BC6Oc/RBhjucGVRAZEuFmMUHzrbiCgYKz2x5+j81RbWV+2cnyNVRmmozPPc9PZU6UH0ANNnS+25qZYZDYjAgAxoWW6fURhLyUApj55iBSgJ7+bboMvXCxGMXQLBEv/iyYQdQV79IfnqbHV4zeeO1rR8Oh4QsJGrYCWTMfoli+261PQr5eeo9w30FQOo=",
+            "original-signature-version": "v1",
+            "pdl-client-version": "Version 1.10.1 2016-04-07",
+            "review-status": "Reviewed",
+            "senderemail": ""
+          },
+          "preferredWeight": 1,
+          "contents": {
+            "": {
+              "contentType": "1",
+              "lastModified": 1555365336000,
+              "length": 130,
+              "bytes": "View before and after satellite photos of <a href=\"WaiapapaBay-Comparison-lg.jpg\">Waiapapa Bay</a> showing fault scarp and uplift.",
+              "sha256": "jhh02ORfErJXuBjTz91L7r1KfqnrU5CDisxPUmd3s80="
+            },
+            "WaiapapaBay-Comparison-lg.jpg": {
+              "contentType": "image/jpeg",
+              "lastModified": 1479836914000,
+              "length": 162492,
+              "url": "https://earthquake.usgs.gov/product/general-text/us1000778i-1479838099163/admin/1555365336454/WaiapapaBay-Comparison-lg.jpg",
+              "sha256": "6RRfu7D9ILhIqpuCc/mycPA2SzlqtYb653oUOeGf+2I="
+            }
+          }
+        },
+        {
+          "indexid": 13428166,
+          "indexTime": 1610473154856,
+          "id": "urn:usgs-product:admin:general-text:us1000778i-1479043996195:1479077965927",
+          "type": "general-text",
+          "code": "us1000778i-1479043996195",
+          "source": "admin",
+          "updateTime": 1479077965927,
+          "status": "UPDATE",
+          "properties": {
+            "eventsource": "us",
+            "eventsourcecode": "1000778i",
+            "original-signature": "MCwCFAXHvFpAJGL4TQ78N7fdJ59UWzlSAhQOU7Eelgem58+ncsI7qOIvaJjylA==",
+            "original-signature-version": "v1",
+            "review-status": "Reviewed",
+            "senderemail": ""
+          },
+          "preferredWeight": 1,
+          "contents": {
+            "": {
+              "contentType": "1",
+              "lastModified": 1479077965000,
+              "length": 3229,
+              "bytes": "<h2>Tectonic Summary</h2>\n<p>\nThe November 13, 2016 M 7.8 earthquake in North Canterbury, New Zealand, occurred as the result of shallow oblique-reverse faulting on or near the boundary between the Pacific and Australia plates in South Island, New Zealand. At the location of this earthquake, the Pacific plate moves to the west-southwest with respect to the Australia plate at a rate of approximately 40 mm/yr. The epicenter of the earthquake is about 30-45 km south-southeast of the main surface expression of the plate boundary in the region—the Hope Fault, part of the Marlborough Fault system that connects a subduction zone (the Hikurangi Trough) to the primary plate boundary in the South Island—the Alpine Fault. The plate boundary in the region of the earthquake is complex, involving a transition from subduction along the Hikurangi Trough to the east of the North Island, to transform faulting through the South Island. The shallow crustal region to the southeast of the Hope fault primarily involves thin-skinned shortening and fold and thrust belt tectonics. The size, depth (~25 km) and faulting orientation of the November 13 event suggest a larger, subduction-related structure, though the subduction zone interface is not thought to extend this far to the south. The complexity of the event, involving a main energy release delayed by about 40 s, combined with an early aftershock distribution extending about 150 km to the north-northeast of the mainshock, suggests the potential for triggered slip on the Pacific:Australia subduction zone interface.\n</p><p>\nWhile commonly plotted as points on maps, earthquakes of this size are more appropriately described as slip over a larger fault area. Reverse-faulting events of the size of the November 13, 2016 earthquake are typically about 120x50 km (length x width). Modeling of this event implies slip occurred over an area about 200x60 km in size. Over the 9 hours following the M 7.8 mainshock, 25 aftershocks have occurred, ranging in size from M 4.5 to M 6.5 and extending from the region of the mainshock epicenter to about 160 km to the northeast.\n</p><p>\nThe Pacific-Australia plate boundary in northern South Island has a history of large earthquakes both along the plate boundary proper and distributed around the plate boundary internal to the Australia and Pacific plates. The November 13th M 7.8 earthquake is the largest event in the region since an M 7.3 earthquake 100 km to the northwest in June 1929. That June 1929 earthquake occurred just 3 months after the March 1929 Arthur’s Pass strike-slip earthquake, 90 km to the west-southwest of the November 13th event. The Arthur’s Pass event caused damage but injured no one. The November 13, 2016 event is also about 100 km to the north of Christchurch, which was severely damaged by a series of large earthquakes in 2010-2015, including a M 7.0 to the west of Christchurch in September 2010, and a M 6.1 directly beneath the city in February 2011.\n</p><p>\nBecause of the complexity of this plate boundary region, strain is being accommodated on many different structures of varying orientations, making it possible that more than one fault may be activated in this earthquake sequence.\n</p>",
+              "sha256": "V0iLJWYCK8jeCCsB8Pp+dkpMyjf50jUdm36P/qbn4bM="
+            }
+          }
+        }
+      ],
+      "impact-text": [
+        {
+          "indexid": 9492963,
+          "indexTime": 1609372245835,
+          "id": "urn:usgs-product:us:impact-text:us1000778i:1486609341040",
+          "type": "impact-text",
+          "code": "us1000778i",
+          "source": "us",
+          "updateTime": 1486609341040,
+          "status": "UPDATE",
+          "properties": {
+            "eventParametersPublicID": "quakeml:us.anss.org/eventparameters/1000778i/1486609344",
+            "eventsource": "us",
+            "eventsourcecode": "1000778i",
+            "original-signature": "MC0CFGaS9AXBLEogHLCEkQ7sMVVcotAiAhUAvfVqINO7MwhFLU0E0u79Tkzw8hk=",
+            "original-signature-version": "v1"
+          },
+          "preferredWeight": 8,
+          "contents": {
+            "": {
+              "contentType": "text/plain",
+              "lastModified": 1486609341000,
+              "length": 1188,
+              "bytes": "One person killed at Kaikoura and one person died from a heart attack at Mount Lyford. The city of Kaikoura was cut off by road due to landslides, road subsidence and damage to bridges and other infrastructure. Widespread damage to buildings and docks and power outages occurred in Wellington. A tsunami with a 4.1 m runup height struck Little Pigeon Bay on Banks Peninsula damaging one house. A tsunami was also observed at Christchurch and Napier and it was recorded with the following wave amplitudes on these tide gauges: 97 cm at Kaikoura, 50 cm at Wellington, 18 cm at Castle Point and 22 cm on Chatham Island. Roads between Picton and Waipara and Waipara and Springs Junction experienced faulting. Preliminary studies by GNS Science, New Zealand, indicate that surface faulting was observed on at least 12 faults, with a maximum uplift of about 10 m and about 110 km of coastal uplift was observed in Marlborough and northern Canterbury. Felt (VIII) at Amberley, (VII) at Blenheim and (VI) at Brightwater, Carterton, Kapiti, Lower Hutt, Lyttelton, Nelson, Porirua, Rangiora, Richmond, Wanganui and Wellington. Felt in most of New Zealand, from Northland and Gisborne to Southland.\n",
+              "sha256": "T48b8dSkczLCgHsx6DRIKSCEky1mLo76LABjuYY1l7E="
+            }
+          }
+        }
+      ],
+      "origin": [
+        {
+          "indexid": 16930198,
+          "indexTime": 1611038423020,
+          "id": "urn:usgs-product:us:origin:us1000778i:1486609341040",
+          "type": "origin",
+          "code": "us1000778i",
+          "source": "us",
+          "updateTime": 1486609341040,
+          "status": "UPDATE",
+          "properties": {
+            "azimuthal-gap": "21",
+            "depth": "15.11",
+            "depth-type": "from location",
+            "error-ellipse-azimuth": "117",
+            "error-ellipse-intermediate": "5900",
+            "error-ellipse-major": "8300",
+            "error-ellipse-minor": "4900",
+            "error-ellipse-plunge": "0",
+            "error-ellipse-rotation": "275",
+            "evaluation-status": "reviewed",
+            "event-type": "earthquake",
+            "eventParametersPublicID": "quakeml:us.anss.org/eventparameters/1000778i/1486609344",
+            "eventsource": "us",
+            "eventsourcecode": "1000778i",
+            "eventtime": "2016-11-13T11:02:56.340Z",
+            "eventtime-error": "1.13",
+            "horizontal-error": "4.6",
+            "latitude": "-42.7373",
+            "latitude-error": "0.0387",
+            "longitude": "173.0540",
+            "longitude-error": "0.0637",
+            "magnitude": "7.8",
+            "magnitude-source": "us",
+            "magnitude-type": "mww",
+            "minimum-distance": "0.481",
+            "num-phases-used": "172",
+            "origin-source": "us",
+            "original-signature": "MC0CFQDSWjKczpDSblIcHjuX+Q/VLUtOGgIUDUjQ9da5qH6nR+kfR5nbvw2Uxl8=",
+            "original-signature-version": "v1",
+            "pdl-client-version": "Version 2.6.0 2020-11-20",
+            "quakeml-magnitude-publicid": "quakeml:us.anss.org/magnitude/1000778i/mww",
+            "quakeml-origin-publicid": "quakeml:us.anss.org/origin/1000778i",
+            "quakeml-publicid": "quakeml:us.anss.org/event/1000778i",
+            "review-status": "reviewed",
+            "standard-error": "0.56",
+            "title": "53 km NNE of Amberley, New Zealand",
+            "vertical-error": "3.2"
+          },
+          "preferredWeight": 158,
+          "contents": {
+            "quakeml.xml": {
+              "contentType": "application/xml",
+              "lastModified": 1486609341000,
+              "length": 3560,
+              "url": "https://earthquake.usgs.gov/product/origin/us1000778i/us/1486609341040/quakeml.xml",
+              "sha256": "/MQNMQ4sdDA5SDkBvzVTcCiadImIdKSX48MLPOP73GA="
+            }
+          }
+        }
+      ]
+    }
+  },
+  "geometry": {
+    "type": "Point",
+    "coordinates": [173.054, -42.7373, 15.11]
+  },
+  "id": "us1000778i"
+}

@@ -1,0 +1,28 @@
+[
+  {
+    "indexid": 28881031,
+    "indexTime": 1796971642512,
+    "id": "urn:usgs-product:us:impact-text:us6000u18k:1796971617040",
+    "type": "impact-text",
+    "code": "us6000u18k",
+    "source": "us",
+    "updateTime": 1796971617040,
+    "status": "UPDATE",
+    "properties": {
+      "eventParametersPublicID": "quakeml:us.anss.org/eventparameters/6000u18k/1796971626",
+      "eventsource": "us",
+      "eventsourcecode": "6000u18k",
+      "pdl-client-version": "Version 3.6.0 2026-08-20"
+    },
+    "preferredWeight": 8,
+    "contents": {
+      "": {
+        "contentType": "text/plain",
+        "lastModified": 1796971617000,
+        "length": 574,
+        "bytes": "One person killed by a landslide at Macaracas, one killed at Panama City and another at Santiago de Veraguas. At least 27 people injured; 3,390 homes destroyed and 13,985 damaged; 700 public buildings, 18 roads and 12 bridges damaged; several landslides and power and water outages occurred throughout Panama. Thirty buildings damaged in the indigenous regions of Guna Yala and Ngabe-Bugle. Some houses and 800 m of road damaged in Antioquia, Colombia. Maximum intensity IX. A small tsunami inundated homes and destroyed agricultural land along the coast of Isla Canas.\n\n\n\n\n",
+        "sha256": "L9azbHNnx/N5hKkUJSeDsPYJQ2/t2L2IhFz3opVAL10="
+      }
+    }
+  }
+]

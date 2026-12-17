@@ -16,6 +16,7 @@ import {
   earthquakeFilterFields,
   filterQueryEcho,
   ignoredUsgsFilters,
+  queryEchoFields,
 } from '@/mcp-server/tools/query-params.js';
 
 const DAY_MS = 86_400_000;
@@ -299,6 +300,19 @@ describe('ignoredUsgsFilters', () => {
 
   it('reports nothing when no USGS-only filter was supplied', () => {
     expect(ignoredUsgsFilters({ min_magnitude: 5 }, 'emsc')).toEqual([]);
+  });
+});
+
+describe('min_mmi — the ShakeMap intensity on land (issue #110)', () => {
+  it('describes the filter as matching the strongest shaking modeled on land', () => {
+    const description = earthquakeFilterFields.min_mmi.description ?? '';
+    expect(description).toMatch(/strongest shaking USGS modeled on land/);
+    expect(description).toMatch(/offshore .*can be stronger/);
+    expect(description).toMatch(/whose ShakeMap has no intensity on land, never matches/);
+  });
+
+  it('describes the echoed filter as the land value', () => {
+    expect(queryEchoFields.min_mmi.description).toMatch(/\bon land\b/);
   });
 });
 

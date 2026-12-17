@@ -1,0 +1,91 @@
+{
+  "type": "Feature",
+  "properties": {
+    "mag": 7.6,
+    "place": "210 km SSW of George Town, Cayman Islands",
+    "time": 1739056994697,
+    "updated": 1795603363025,
+    "tz": null,
+    "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us7000pcdl",
+    "felt": 403,
+    "cdi": 7.3,
+    "mmi": 4.949,
+    "alert": "green",
+    "status": "reviewed",
+    "tsunami": 1,
+    "sig": 1183,
+    "net": "us",
+    "code": "7000pcdl",
+    "ids": ",pt25039000,at00sre0yr,us7000pcdl,usauto7000pcdl,",
+    "sources": ",pt,at,us,usauto,",
+    "types": ",dyfi,finite-fault,general-text,ground-failure,impact-link,impact-text,internal-moment-tensor,internal-origin,losspager,moment-tensor,origin,phase-data,shakemap,",
+    "nst": 235,
+    "dmin": 4.662,
+    "rms": 0.62,
+    "gap": 18,
+    "magType": "mww",
+    "type": "earthquake",
+    "title": "M 7.6 - 210 km SSW of George Town, Cayman Islands",
+    "products": {
+      "shakemap": [
+        {
+          "id": "urn:usgs-product:us:shakemap:us7000pcdl:1745682709572",
+          "type": "shakemap",
+          "code": "us7000pcdl",
+          "source": "us",
+          "updateTime": 1745682709572,
+          "status": "UPDATE",
+          "properties": {
+            "depth": "14.3",
+            "event-description": "USGS NEIC ShakeMap",
+            "event-type": "ACTUAL",
+            "eventsource": "us",
+            "eventsourcecode": "7000pcdl",
+            "eventtime": "2025-02-08T23:23:14.697Z",
+            "gmice": "WGRW12",
+            "latitude": "17.6506",
+            "longitude": "-82.395",
+            "magnitude": "7.6",
+            "map-status": "automatic",
+            "maximum-latitude": "21.883",
+            "maximum-longitude": "-77.617",
+            "maxmmi": "4.949",
+            "maxmmi-grid": "8.631",
+            "maxpga": "0.038",
+            "maxpga-grid": "0.706",
+            "maxpgv": "6.062",
+            "maxpgv-grid": "88.701",
+            "maxpsa03": "0.1",
+            "maxpsa03-grid": "1.57",
+            "maxpsa10": "0.076",
+            "maxpsa10-grid": "0.682",
+            "maxpsa30": "0.028",
+            "maxpsa30-grid": "0.204",
+            "minimum-latitude": "13.4",
+            "minimum-longitude": "-87.183",
+            "pdl-client-version": "Version 2.9.1 2023-05-15",
+            "process-timestamp": "2025-04-26T15:49:24Z",
+            "review-status": "automatic",
+            "shakemap-code-version": "4.4.3.dev0+g59840b2e.d20250403",
+            "version": "15"
+          },
+          "preferredWeight": 233,
+          "contents": {
+            "download/intensity.jpg": {
+              "contentType": "image/jpeg",
+              "lastModified": 1745682706000,
+              "length": 98331,
+              "url": "https://earthquake.usgs.gov/product/shakemap/us7000pcdl/us/1745682709572/download/intensity.jpg",
+              "sha256": "Rj4Zs3X8KYM/aisq5JiFjXx07Fm4SHy50hSBSqz668U="
+            }
+          }
+        }
+      ]
+    }
+  },
+  "geometry": {
+    "type": "Point",
+    "coordinates": [-82.395, 17.6506, 14.326]
+  },
+  "id": "us7000pcdl"
+}

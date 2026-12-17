@@ -142,6 +142,40 @@ describe('earthquakeEventResource', () => {
   });
 });
 
+describe('earthquakeEventResource — notices and observed impact (issue #109)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('carries the notice and observed impact in detail, from the event lookup alone', async () => {
+    vi.restoreAllMocks();
+    usgsModule.initUsgsService(
+      {} as AppConfig,
+      {} as StorageService,
+      'https://earthquake.usgs.gov',
+      5000,
+    );
+    const { urls } = stubUsgsEvent('us6000t7zp', {}, 'us6000t7zp.text-products.detail.json');
+    const params = earthquakeEventResource.params!.parse({ event_id: 'us6000t7zp' });
+    const result = await earthquakeEventResource.handler(
+      params,
+      createMockContext({ errors: earthquakeEventResource.errors }),
+    );
+
+    expect(urls).toHaveLength(1);
+    expect(result.detail?.notices).toEqual([
+      expect.objectContaining({
+        text: expect.stringContaining('The true location uncertainty is likely greater'),
+        review_status: 'Reviewed',
+      }),
+    ]);
+    expect(result.detail?.observed_impact?.text).toMatch(/^As of August 24, 2026, at least 6,500/);
+    // The summary is an include group, which the resource never reads.
+    expect(result).not.toHaveProperty('summary');
+  });
+});
+
 describe('earthquakeEventResource — include groups stay off the resource (issue #41)', () => {
   afterEach(() => {
     vi.restoreAllMocks();

@@ -48,9 +48,16 @@ function list(node: unknown, key: string): XmlNode[] {
   return Array.isArray(value) ? value.filter(isRecord) : [];
 }
 
-/** QuakeML real quantities nest their number under `value`. */
-function quantity(node: unknown, key: string): number | undefined {
-  return num(text(child(child(node, key), 'value')));
+/**
+ * One field of a QuakeML real quantity: its number is under `value`, beside an optional
+ * `uncertainty` and `confidenceLevel`.
+ */
+function quantity(
+  node: unknown,
+  key: string,
+  field: 'value' | 'uncertainty' | 'confidenceLevel' = 'value',
+): number | undefined {
+  return num(text(child(child(node, key), field)));
 }
 
 /** Pick times without an offset are UTC by QuakeML convention; say so explicitly. */
@@ -75,6 +82,8 @@ export function projectMagnitudes(event: XmlNode): EventMagnitude[] {
   return list(event, 'magnitude').map((magnitude) => ({
     ...maybe('type', text(child(magnitude, 'type'))),
     ...maybe('value', quantity(magnitude, 'mag')),
+    ...maybe('uncertainty', quantity(magnitude, 'mag', 'uncertainty')),
+    ...maybe('confidence_level', quantity(magnitude, 'mag', 'confidenceLevel')),
     ...maybe('station_count', num(text(child(magnitude, 'stationCount')))),
     ...maybe('evaluation_mode', text(child(magnitude, 'evaluationMode'))),
     ...maybe('evaluation_status', text(child(magnitude, 'evaluationStatus'))),

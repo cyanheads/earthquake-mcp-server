@@ -92,7 +92,11 @@ export interface UsgsFeatureProperties {
 export interface UsgsProduct<TProperties = Record<string, string | undefined>> {
   /** Product code. An origin's event ID can differ from this code. */
   code?: string;
-  contents?: Record<string, { url?: string } | undefined>;
+  /**
+   * Content files keyed by path. Text products carry their text inline under the `""` key:
+   * `bytes`, with a `contentType` of `"text/plain"` or USGS's `"1"` for HTML.
+   */
+  contents?: Record<string, { bytes?: string; contentType?: string; url?: string } | undefined>;
   properties?: TProperties;
   /** Network that contributed the product. */
   source?: string;
@@ -106,6 +110,20 @@ export interface UsgsProduct<TProperties = Record<string, string | undefined>> {
 export interface UsgsLossPagerProperties {
   alertlevel?: string;
   'review-status'?: string;
+}
+
+/** `general-header`, `general-text`, and `impact-text` properties read by the text projections. */
+export interface UsgsTextProductProperties {
+  'review-status'?: string;
+}
+
+/** One USGS text product's text, from the content it carries inline. */
+export interface EventText {
+  /** Review state the product reports, e.g. "Reviewed". */
+  review_status?: string;
+  /** Plain text: published plain text as is, or HTML converted to text. */
+  text: string;
+  version_updated?: string;
 }
 
 /** `shakemap` properties read by the detail projection. */
@@ -136,12 +154,16 @@ export interface UsgsNodalPlaneProperties {
   'nodal-plane-2-strike'?: string;
 }
 
-/** `moment-tensor` properties read by the detail projection. */
+/** `moment-tensor` properties read by the detail projection and the `moment_tensors` rows. */
 export interface UsgsMomentTensorProperties extends UsgsNodalPlaneProperties {
+  /** Who computed the solution, in published case (`us`, `gcmt`, `NC`); can differ from `source`. */
+  'beachball-source'?: string;
   'derived-depth'?: string;
   'derived-magnitude'?: string;
   'derived-magnitude-type'?: string;
+  /** Usually a fraction (0–1); some tensors (recent NN ones) publish a percentage. */
   'percent-double-couple'?: string;
+  'review-status'?: string;
   'scalar-moment'?: string;
 }
 
@@ -191,6 +213,8 @@ export interface UsgsOriginProperties {
   latitude?: string;
   longitude?: string;
   magnitude?: string;
+  /** Uncertainty of `magnitude`, in magnitude units. */
+  'magnitude-error'?: string;
   'magnitude-type'?: string;
   /** Distance to the nearest station, in degrees. */
   'minimum-distance'?: string;
@@ -203,10 +227,34 @@ export interface UsgsOriginProperties {
   'vertical-error'?: string;
 }
 
-/** `finite-fault` properties read by the detail projection. */
+/**
+ * `finite-fault` properties read by the detail projection. `model-length` and `model-width`
+ * size segment 1's model plane; each of the `segments` segments N = 1.. publishes its own
+ * strike, dip, and size. Older products publish none of these.
+ */
 export interface UsgsFiniteFaultProperties {
   'model-length'?: string;
   'model-width'?: string;
+  segments?: string;
+  [key: `segment-${number}-${'dip' | 'strike'}`]: string | undefined;
+  [key: `subfault-${number}-${'length' | 'width'}`]: string | undefined;
+}
+
+/** One fault segment of a finite-fault model, as USGS publishes it. Never summed. */
+export interface FiniteFaultSegment {
+  dip?: number;
+  length_km?: number;
+  strike?: number;
+  width_km?: number;
+}
+
+/** One finite-fault model: segment 1's model plane, its segments, and its model file. */
+export interface FiniteFaultModel {
+  model_url?: string;
+  plane_length_km?: number;
+  plane_width_km?: number;
+  segments?: FiniteFaultSegment[];
+  version_updated?: string;
 }
 
 /** Strike, dip, and rake of one nodal plane of a moment-tensor solution, in degrees. */
@@ -228,11 +276,9 @@ export interface EarthquakeEventDetail {
     responses?: number;
     version_updated?: string;
   };
-  finite_fault?: {
-    model_url?: string;
-    rupture_length_km?: number;
-    rupture_width_km?: number;
-    version_updated?: string;
+  /** The first `finite-fault` product, with every further one in USGS order. */
+  finite_fault?: FiniteFaultModel & {
+    other_models?: (FiniteFaultModel & { code?: string })[];
   };
   ground_failure?: {
     landslide?: GroundFailureHazardEstimate;
@@ -266,6 +312,10 @@ export interface EarthquakeEventDetail {
     source?: string;
     version_updated?: string;
   };
+  /** Every `general-header` product's text, in upstream order. */
+  notices?: EventText[];
+  /** The preferred `impact-text` product's text. */
+  observed_impact?: Omit<EventText, 'review_status'>;
   origin?: {
     azimuthal_gap_deg?: number;
     depth_error_km?: number;
@@ -292,10 +342,12 @@ export interface EarthquakeEventDetail {
 export const EVENT_INCLUDE_GROUPS = [
   'origins',
   'magnitudes',
+  'moment_tensors',
   'arrivals',
   'aftershock_forecast',
   'pager',
   'dyfi_places',
+  'summary',
 ] as const;
 
 export type EventIncludeGroup = (typeof EVENT_INCLUDE_GROUPS)[number];
@@ -314,6 +366,8 @@ export interface EventOrigin {
   latitude?: number;
   longitude?: number;
   magnitude?: number;
+  /** Uncertainty of `magnitude` as the origin product publishes it, in magnitude units. */
+  magnitude_error?: number;
   magnitude_type?: string;
   minimum_distance_deg?: number;
   num_phases_used?: number;
@@ -327,12 +381,39 @@ export interface EventOrigin {
 /** One event-level magnitude solution from the preferred phase-data QuakeML. */
 export interface EventMagnitude {
   agency?: string;
+  /** Confidence level of `uncertainty`, in percent (QuakeML `mag/confidenceLevel`). */
+  confidence_level?: number;
   evaluation_mode?: string;
   evaluation_status?: string;
   is_preferred: boolean;
   station_count?: number;
   type?: string;
+  /** Uncertainty of `value`, in magnitude units (QuakeML `mag/uncertainty`). */
+  uncertainty?: number;
   value?: number;
+}
+
+/** One contributed solution, from a `moment-tensor` product on the single-event response. */
+export interface EventMomentTensor {
+  code?: string;
+  /** Centroid depth of this solution, in km. */
+  derived_depth_km?: number;
+  /** True for the first `moment-tensor` product — the one `detail.moment_tensor` reads. */
+  is_preferred: boolean;
+  magnitude?: number;
+  magnitude_type?: string;
+  nodal_plane_1?: NodalPlane;
+  nodal_plane_2?: NodalPlane;
+  /** As published: a fraction (0–1) from most networks, a percentage from some. */
+  percent_double_couple?: number;
+  review_status?: string;
+  /** Scalar seismic moment, in newton-metres. */
+  scalar_moment_nm?: number;
+  /** Who computed the solution (`beachball-source`), as published. */
+  solution_source?: string;
+  /** Network that filed the product. */
+  source?: string;
+  version_updated?: string;
 }
 
 /** One phase arrival on the preferred origin, joined to its pick. */
@@ -461,9 +542,13 @@ export interface EventIncludes {
   arrivals?: EventArrival[];
   dyfi_places?: DyfiPlaces;
   magnitudes?: EventMagnitude[];
+  /** Every `moment-tensor` product's solution, in upstream order. */
+  moment_tensors?: EventMomentTensor[];
   origins?: EventOrigin[];
   pager?: PagerEstimates;
   pager_versions?: PagerVersionSummary[];
+  /** Every `general-text` product's text, in upstream order. */
+  summary?: EventText[];
   unavailable_includes?: UnavailableInclude[];
 }
 
@@ -576,7 +661,7 @@ export interface EarthquakeQueryParams {
   /** FDSN `minlongitude` — western edge of a bounding box, in degrees. Extends past ±180 for an antimeridian box. */
   minLongitude?: number;
   minMagnitude?: number;
-  /** FDSN `minmmi` — minimum ShakeMap intensity (Modified Mercalli), 1–12. USGS-only — EMSC rejects the parameter. */
+  /** FDSN `minmmi` — minimum ShakeMap intensity on land (Modified Mercalli), 1–12. USGS-only — EMSC rejects the parameter. */
   minMmi?: number;
   minSignificance?: number;
   /** 1-based index of the first event to return. Both FDSN upstreams reject 0. */

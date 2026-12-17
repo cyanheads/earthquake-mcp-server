@@ -1,8 +1,8 @@
 /**
  * @fileoverview Resolves the opt-in include groups of an event lookup — alternative
- * origins, magnitudes, phase arrivals, the aftershock forecast, PAGER loss estimates
- * (and version history), and per-place DYFI intensities — from the products on a USGS
- * single-event response.
+ * origins, magnitudes, contributed moment tensors, phase arrivals, the aftershock
+ * forecast, PAGER loss estimates (and version history), per-place DYFI intensities, and
+ * USGS's written summary — from the products on a USGS single-event response.
  * @module services/usgs/event-includes
  */
 
@@ -10,6 +10,7 @@ import type { Context } from '@cyanheads/mcp-ts-core';
 import { isCancellation } from '../upstream-call.js';
 import { projectAftershockForecast } from './aftershock-forecast.js';
 import { DYFI_PLACES_FILE, projectDyfiPlaces } from './dyfi-places.js';
+import { projectMomentTensors } from './moment-tensor.js';
 import {
   PAGER_FILES,
   productAlertLevel,
@@ -20,6 +21,7 @@ import {
 } from './pager-estimates.js';
 import { maybe, num, productUpdateTimeIso } from './product-fields.js';
 import { parsePhaseData, projectArrivals, projectMagnitudes } from './quakeml.js';
+import { projectTexts } from './text-products.js';
 import {
   type AftershockForecast,
   type AftershockForecastRevision,
@@ -174,6 +176,33 @@ export function unpublishedIncludes(groups: readonly EventIncludeGroup[]): Event
     : { unavailable_includes: groups.map((group) => ({ group, reason: 'not_published' })) };
 }
 
+type LocationQualityKey = 'minimum-distance' | 'horizontal-error' | 'vertical-error';
+
+/**
+ * What `at` (the tsunami warning centers) publishes where it computed no location quality:
+ * a nearest-station distance of 0 (`0E+61`, `0`, `0.0`) or 0.01616968°, and errors of 0.
+ * Every other network's zeros are measurements.
+ */
+const AT_PLACEHOLDERS: Readonly<Record<LocationQualityKey, readonly number[]>> = {
+  'minimum-distance': [0, 0.01616968],
+  'horizontal-error': [0],
+  'vertical-error': [0],
+};
+
+/**
+ * An origin product's nearest-station distance or location error, or undefined when it is
+ * unpublished or an `at` placeholder. The `origins` rows and `detail.origin` both read it.
+ */
+export function originLocationQuality(
+  product: UsgsProduct<UsgsOriginProperties>,
+  key: LocationQualityKey,
+): number | undefined {
+  const value = num(product.properties?.[key]);
+  return product.source === 'at' && value !== undefined && AT_PLACEHOLDERS[key].includes(value)
+    ? undefined
+    : value;
+}
+
 /** One `origin` product's properties; the first product is the one USGS prefers. */
 function projectOrigin(product: UsgsProduct<UsgsOriginProperties>, index: number): EventOrigin {
   const p = product.properties;
@@ -190,15 +219,16 @@ function projectOrigin(product: UsgsProduct<UsgsOriginProperties>, index: number
     ...maybe('depth_type', p?.['depth-type']),
     ...maybe('magnitude', num(p?.magnitude)),
     ...maybe('magnitude_type', p?.['magnitude-type']),
+    ...maybe('magnitude_error', num(p?.['magnitude-error'])),
     ...maybe('review_status', p?.['review-status']),
     ...maybe('evaluation_status', p?.['evaluation-status']),
     ...maybe('num_stations_used', num(p?.['num-stations-used'])),
     ...maybe('num_phases_used', num(p?.['num-phases-used'])),
     ...maybe('azimuthal_gap_deg', num(p?.['azimuthal-gap'])),
     ...maybe('standard_error_s', num(p?.['standard-error'])),
-    ...maybe('minimum_distance_deg', num(p?.['minimum-distance'])),
-    ...maybe('horizontal_error_km', num(p?.['horizontal-error'])),
-    ...maybe('depth_error_km', num(p?.['vertical-error'])),
+    ...maybe('minimum_distance_deg', originLocationQuality(product, 'minimum-distance')),
+    ...maybe('horizontal_error_km', originLocationQuality(product, 'horizontal-error')),
+    ...maybe('depth_error_km', originLocationQuality(product, 'vertical-error')),
   };
 }
 
@@ -309,17 +339,18 @@ function attempt<T>(project: () => T, label: string, ctx: Context): T | undefine
 }
 
 /**
- * Resolve the requested groups against an event's products. `origins` reads the
- * response already fetched; `magnitudes` and `arrivals` share one fetch of the
- * preferred `phase-data` product's `quakeml.xml`; `aftershock_forecast` fetches the
- * requested `oaf` versions' `forecast.json`; `pager` fetches the requested `losspager` version's
- * JSON files (or chronological version timeline via `includesuperseded=true` for
- * `first`/`all`); `dyfi_places` fetches the preferred `dyfi` product's `cdi_zip.txt`.
+ * Resolve the requested groups against an event's products. `origins` and
+ * `moment_tensors` read the response already fetched; `magnitudes` and `arrivals`
+ * share one fetch of the preferred `phase-data` product's `quakeml.xml`;
+ * `aftershock_forecast` fetches the requested `oaf` versions' `forecast.json`; `pager`
+ * fetches the requested `losspager` version's JSON files (or chronological version
+ * timeline via `includesuperseded=true` for `first`/`all`); `dyfi_places` fetches the
+ * preferred `dyfi` product's `cdi_zip.txt`; `summary` reads the text every `general-text`
+ * product carries inline, with no request, and is `not_published` when none carries any.
  * Independent groups run concurrently; forecast history caps its downloads at four.
- * A group whose product the event lacks — for
- * `pager`, a product that lists no alerts or no exposures file — is `not_published`
- * with no request; a failed fetch or projection is `fetch_failed`. Cancellation
- * propagates.
+ * A group whose product the event lacks — for `pager`, a product that lists no alerts or
+ * no exposures file — is `not_published` with no request; a failed fetch or projection is
+ * `fetch_failed`. Cancellation propagates.
  */
 export async function loadEventIncludes(
   groups: readonly EventIncludeGroup[],
@@ -358,6 +389,12 @@ export async function loadEventIncludes(
     );
     if (origins.length > 0) includes.origins = origins;
     else unavailable.set('origins', 'not_published');
+  }
+
+  if (wants('moment_tensors')) {
+    const tensors = projectMomentTensors(products);
+    if (tensors.length > 0) includes.moment_tensors = tensors;
+    else unavailable.set('moment_tensors', 'not_published');
   }
 
   if (phaseUrl == null) {
@@ -410,6 +447,12 @@ export async function loadEventIncludes(
     if (dyfiUrl == null) unavailable.set('dyfi_places', 'not_published');
     else if (dyfiPlaces == null) unavailable.set('dyfi_places', 'fetch_failed');
     else includes.dyfi_places = dyfiPlaces;
+  }
+
+  if (wants('summary')) {
+    const summary = projectTexts(products?.['general-text']);
+    if (summary.length > 0) includes.summary = summary;
+    else unavailable.set('summary', 'not_published');
   }
 
   if (unavailable.size > 0) {
