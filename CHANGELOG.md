@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.6.0](changelog/0.6.x/0.6.0.md) — 2026-12-17 · ⚠️ Breaking
+
+earthquake_get_event returns USGS's event notices and observed casualties and damage, a summary include, every moment tensor, each finite-fault segment and further models, and magnitude uncertainty. Finite-fault plane fields are renamed.
+
 ## [0.5.5](changelog/0.5.x/0.5.5.md) — 2026-12-15
 
 Search and count can filter events by catalog update time. Each USGS aftershock forecast revision can supply its own search circle.

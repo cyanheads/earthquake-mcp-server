@@ -1,6 +1,6 @@
 # earthquake-mcp-server - Directory Structure
 
-Generated on: 2026-12-15 12:00:10
+Generated on: 2026-12-17 19:00:33
 
 ```text
 earthquake-mcp-server/
@@ -29,6 +29,7 @@ earthquake-mcp-server/
 │   ├── 0.3.x/
 │   ├── 0.4.x/
 │   ├── 0.5.x/
+│   ├── 0.6.x/
 │   └── template.md
 ├── docs/
 │   ├── design.md
@@ -180,6 +181,7 @@ earthquake-mcp-server/
 │   │   │   ├── product-fields.ts
 │   │   │   ├── quakeml.ts
 │   │   │   ├── shakemap-maxima.ts
+│   │   │   ├── text-products.ts
 │   │   │   ├── types.ts
 │   │   │   └── usgs-service.ts
 │   │   ├── feed-snapshots.ts
@@ -196,32 +198,43 @@ earthquake-mcp-server/
 │   │   └── usgs/
 │   │       ├── ak20419010.phase-data.xml
 │   │       ├── aka2026viylbm.phase-data.xml
+│   │       ├── aka2026ycqcxo.detail.json
+│   │       ├── aka2026ycqcxo.phase-data.xml
 │   │       ├── application.json
 │   │       ├── ci38457511.detail.json
 │   │       ├── ci38457511.phase-data.xml
 │   │       ├── ci41567984.detail.json
 │   │       ├── ci41567984.phase-data.xml
 │   │       ├── ci41584968.cdi_zip.txt
+│   │       ├── nc72282711.detail.json
+│   │       ├── nc72282711.moment-tensors.detail.json
 │   │       ├── nc75458907.detail.json
 │   │       ├── nc75458907.forecast.json
 │   │       ├── us10003re5.detail.json
+│   │       ├── us1000778i.detail.json
 │   │       ├── us6000m0xl.phase-data.xml
 │   │       ├── us6000m0yg.detail.json
 │   │       ├── us6000m0yg.phase-data.xml
 │   │       ├── us6000qw60.detail.json
 │   │       ├── us6000qw60.forecast.json
+│   │       ├── us6000slss.detail.json
+│   │       ├── us6000t7zp.detail.json
+│   │       ├── us6000t7zp.text-products.detail.json
 │   │       ├── us6000tjl2.superseded.json
 │   │       ├── us6000tjl2.v7-first.alerts.json
 │   │       ├── us6000tjl2.v7-first.exposures.json
 │   │       ├── us6000u18k.cdi_zip.txt
 │   │       ├── us6000u18k.detail.json
 │   │       ├── us6000u18k.forecast.json
+│   │       ├── us6000u18k.impact-text.json
 │   │       ├── us6000u18k.pager.alerts.json
 │   │       ├── us6000u18k.pager.comments.json
 │   │       ├── us6000u18k.pager.exposures.json
 │   │       ├── us6000u214.pager.alerts.json
 │   │       ├── us6000u214.pager.comments.json
 │   │       ├── us6000u214.pager.exposures.json
+│   │       ├── us6000ud6h.detail.json
+│   │       ├── us7000pcdl.detail.json
 │   │       ├── us7000ttxz.search.json
 │   │       └── us7000tumt.detail.json
 │   ├── helpers/
@@ -240,6 +253,8 @@ earthquake-mcp-server/
 │   │   ├── emsc-service.test.ts
 │   │   ├── event-includes.test.ts
 │   │   ├── feed-snapshots.test.ts
+│   │   ├── moment-tensor.test.ts
+│   │   ├── text-products.test.ts
 │   │   ├── upstream-call.test.ts
 │   │   └── usgs-service.test.ts
 │   └── tools/
