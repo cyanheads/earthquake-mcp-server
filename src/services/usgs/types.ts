@@ -161,7 +161,7 @@ export interface UsgsMomentTensorProperties extends UsgsNodalPlaneProperties {
   'derived-depth'?: string;
   'derived-magnitude'?: string;
   'derived-magnitude-type'?: string;
-  /** Usually a fraction (0–1); some tensors (recent NN ones) publish a percentage. */
+  /** Usually a 0–1 fraction. Values above 1 are percentages. */
   'percent-double-couple'?: string;
   'review-status'?: string;
   'scalar-moment'?: string;
@@ -229,15 +229,15 @@ export interface UsgsOriginProperties {
 
 /**
  * `finite-fault` properties read by the detail projection. `model-length` and `model-width`
- * size segment 1's model plane; each of the `segments` segments N = 1.. publishes its own
- * strike, dip, and size. Older products publish none of these.
+ * size segment 1's model plane. Numbered fields identify individual segments.
+ * Older products publish none of these.
  */
 export interface UsgsFiniteFaultProperties {
   'model-length'?: string;
   'model-width'?: string;
   segments?: string;
   [key: `segment-${number}-${'dip' | 'strike'}`]: string | undefined;
-  [key: `subfault-${number}-${'length' | 'width'}`]: string | undefined;
+  [key: `subfault-${number}-${'area' | 'length' | 'width'}`]: string | undefined;
 }
 
 /** One fault segment of a finite-fault model, as USGS publishes it. Never summed. */
@@ -404,7 +404,7 @@ export interface EventMomentTensor {
   magnitude_type?: string;
   nodal_plane_1?: NodalPlane;
   nodal_plane_2?: NodalPlane;
-  /** As published: a fraction (0–1) from most networks, a percentage from some. */
+  /** As published, usually a 0–1 fraction. Values above 1 are percentages. */
   percent_double_couple?: number;
   review_status?: string;
   /** Scalar seismic moment, in newton-metres. */

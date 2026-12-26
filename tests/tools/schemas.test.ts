@@ -9,6 +9,8 @@ import {
   DyfiPlacesSchema,
   EarthquakeDetailSchema,
   EarthquakeEventSchema,
+  EventMomentTensorSchema,
+  EventTextSchema,
   formatEvent,
   formatEventDetail,
   formatEventIncludes,
@@ -677,6 +679,30 @@ describe('formatEventDetail (issue #25)', () => {
   });
 });
 
+describe('USGS event field descriptions', () => {
+  const detail = EarthquakeDetailSchema.shape;
+
+  it('explains both double-couple units without assigning units by network', () => {
+    for (const tensor of [detail.moment_tensor.unwrap(), EventMomentTensorSchema]) {
+      const description = tensor.shape.percent_double_couple.description;
+      expect(description).toContain('0–1 fraction');
+      expect(description).toMatch(/above 1.*percent/);
+      expect(description).not.toContain('NN');
+    }
+  });
+
+  it('distinguishes numbered lists from bullets in every text product', () => {
+    for (const product of [
+      detail.notices.unwrap().element,
+      detail.observed_impact.unwrap(),
+      EventTextSchema,
+    ]) {
+      expect(product.shape.text.description).toContain('"- "');
+      expect(product.shape.text.description).toContain('"1. "');
+    }
+  });
+});
+
 describe('EarthquakeDetailSchema & formatEventDetail — finite-fault models (issue #108)', () => {
   const faultShape = EarthquakeDetailSchema.shape.finite_fault.unwrap().shape;
   const modelShape = () => faultShape.other_models.unwrap().element.shape;
@@ -730,7 +756,7 @@ describe('EarthquakeDetailSchema & formatEventDetail — finite-fault models (is
     ]);
   });
 
-  it('names what a model or segment leaves unpublished instead of implying zero', () => {
+  it('distinguishes missing model fields and unknown segment measurements from zero', () => {
     expect(
       faultLines({
         version_updated: '2014-09-02T14:44:53.313Z',
@@ -738,7 +764,7 @@ describe('EarthquakeDetailSchema & formatEventDetail — finite-fault models (is
         other_models: [{ code: 'us10004u1y' }, {}],
       }),
     ).toEqual([
-      '**Finite fault:** Model plane (segment 1): length not published, width not published | Segment 1: strike 10°, width 4 km | Segment 2: not published | Segment 3: dip 30°, length 7.5 km | Updated: 2014-09-02T14:44:53.313Z',
+      '**Finite fault:** Model plane (segment 1): length not published, width not published | Segment 1: strike 10°, width 4 km | Segment 2: angles and dimensions unknown | Segment 3: dip 30°, length 7.5 km | Updated: 2014-09-02T14:44:53.313Z',
       '**Other finite-fault model:** Code: us10004u1y | Model plane (segment 1): length not published, width not published',
       '**Other finite-fault model:** Model plane (segment 1): length not published, width not published',
     ]);
@@ -770,6 +796,10 @@ describe('EarthquakeDetailSchema & formatEventDetail — finite-fault models (is
       expect(field.description).toMatch(/larger than the area that slipped/);
     }
     expect(faultShape.segments.description).toMatch(/never sum/i);
+    for (const model of [faultShape, modelShape()]) {
+      expect(model.segments.description).toContain('declared segment count');
+      expect(model.segments.description).toContain('number of properties');
+    }
     for (const field of [segmentShape().length_km, segmentShape().width_km]) {
       expect(field.description).toMatch(/smaller than its model/);
     }

@@ -29,6 +29,9 @@ import {
 /** Serves only the event's detail capture; a product request would be unexpected. */
 const stubDetail = (eventId: string) => stubUsgsEvent(eventId).fetchMock;
 
+const markdown = (result: { content?: unknown }) =>
+  (result.content as { text: string }[]).map((block) => block.text).join('\n');
+
 beforeEach(() => {
   initUsgsService({} as AppConfig, {} as StorageService, 'https://earthquake.usgs.gov', 5000);
   initEmscService({} as AppConfig, {} as StorageService, 'https://www.seismicportal.eu', 5000);
@@ -305,8 +308,6 @@ describe('literal event text on the wire', () => {
   const place = '5 km N of *Ridge* [A](https://example.test)';
   const url = 'https://example.test/a_(b)?q=%2A&x=2';
   const detailUrl = 'https://example.test/detail_(b)?q=%2A&x=2';
-  const markdown = (result: { content?: unknown }) =>
-    (result.content as { text: string }[]).map((block) => block.text).join('\n');
 
   function eventResponse(changes: object) {
     const event = JSON.parse(fixture(`${eventId}.detail.json`));
@@ -808,7 +809,7 @@ describe('earthquake_get_event — include on the wire', () => {
     expect(structured.arrivals).toHaveLength(3);
     expect(structured.aftershock_forecast.windows).toHaveLength(4);
 
-    const text = (result.content as { text: string }[]).map((block) => block.text).join('\n');
+    const text = markdown(result);
     for (const origin of structured.origins) expect(text).toContain(`**${origin.event_id}**`);
     for (const magnitude of structured.magnitudes) expect(text).toContain(`**${magnitude.type} `);
     expect(text.match(/^\| CI \| (TOW2|SRT) \| {2}\| H(HZ|NN) \|/gm)).toHaveLength(3);
@@ -902,10 +903,7 @@ describe('earthquake_get_event — include on the wire', () => {
     for (const row of pager.exposure.countries) expect(row).not.toHaveProperty('country_name');
 
     // content[] carries every bracket, the total row, and every country row.
-    const lines = (result.content as { text: string }[])
-      .map((block) => block.text)
-      .join('\n')
-      .split('\n');
+    const lines = markdown(result).split('\n');
     for (const estimate of [pager.fatality, pager.economic]) {
       for (const bin of estimate.bins) {
         expect(lines.some((line) => line.startsWith(`| ${bin.min} | ${bin.max} | `))).toBe(true);
@@ -958,7 +956,7 @@ describe('earthquake_get_event — include on the wire', () => {
       { country_code: 'GB', population: [5] },
       { country_code: '__proto__', population: [0] },
     ]);
-    const text = (result.content as { text: string }[]).map((block) => block.text).join('\n');
+    const text = markdown(result);
     expect(text).toContain('| Country or region | MMI 7 |');
     expect(text).toContain('| XF (California) | 1 |');
     expect(text).toContain('| EU (Central/Eastern United States) | 2 |');
@@ -984,7 +982,7 @@ describe('earthquake_get_event — include on the wire', () => {
     };
     expect(pager.economic).not.toHaveProperty('level');
     expect(pager.fatality.bins[0]).toEqual({ min: 0, max: 1, probability: 0.11227771547768949 });
-    const text = (result.content as { text: string }[]).map((block) => block.text).join('\n');
+    const text = markdown(result);
     expect(text).toContain('Fatality alert: yellow | Economic alert: not published');
     expect(text).toContain('| 0 | 1 |  | 0.11227771547768949 |');
   });
@@ -1042,7 +1040,7 @@ describe('earthquake_get_event — include on the wire', () => {
 describe('earthquake_get_event — at placeholders and magnitude uncertainty (issues #112, #113)', () => {
   /** The content text parsed as CommonMark, one line per rendered list item or paragraph. */
   const renderedLines = (result: { content?: unknown }) => {
-    const text = (result.content as { text: string }[]).map((block) => block.text).join('\n');
+    const text = markdown(result);
     return marked
       .parse(text, { async: false, gfm: false })
       .replace(/<[^>]+>/g, '')
@@ -1159,8 +1157,6 @@ describe('earthquake_get_event — at placeholders and magnitude uncertainty (is
 
 describe('earthquake_get_event — moment_tensors on the wire (issue #111)', () => {
   const capture = 'nc72282711.moment-tensors.detail.json';
-  const text = (result: { content?: unknown }) =>
-    (result.content as { text: string }[]).map((block) => block.text).join('\n');
   /** The list items under the `### Moment tensors` heading, as CommonMark parses them. */
   const tensorItems = (markdown: string) => {
     const tokens = marked.lexer(markdown);
@@ -1194,7 +1190,7 @@ describe('earthquake_get_event — moment_tensors on the wire (issue #111)', () 
       ],
     );
 
-    const { heading, items } = tensorItems(text(result));
+    const { heading, items } = tensorItems(markdown(result));
     expect(heading).toMatchObject({ depth: 3, text: 'Moment tensors (6, preferred first)' });
     expect(items).toHaveLength(6);
     const html = items.map((item) => marked.parseInline(item.text, { async: false, gfm: false }));
@@ -1225,7 +1221,7 @@ describe('earthquake_get_event — moment_tensors on the wire (issue #111)', () 
         magnitude_type: '`Mw`',
       }),
     );
-    const [first] = tensorItems(text(result)).items;
+    const [first] = tensorItems(markdown(result)).items;
     const html = marked.parseInline(first?.text ?? '', { async: false, gfm: false });
     expect(html).toContain(
       '<strong>`Mw`</strong> (source nc, solution source **NC**, code a*b_c|[d](https://e.test), preferred)',
@@ -1243,14 +1239,12 @@ describe('earthquake_get_event — moment_tensors on the wire (issue #111)', () 
       unavailable_includes: [{ group: 'moment_tensors', reason: 'not_published' }],
     });
     expect(result.structuredContent).not.toHaveProperty('moment_tensors');
-    expect(text(result)).toContain('- moment_tensors: not_published');
+    expect(markdown(result)).toContain('- moment_tensors: not_published');
   });
 });
 
 describe('earthquake_get_event — USGS text products on the wire (issue #109)', () => {
   const T7ZP = 'us6000t7zp.text-products.detail.json';
-  const markdown = (result: { content?: unknown }) =>
-    (result.content as { text: string }[]).map((block) => block.text).join('\n');
 
   /**
    * Every paragraph a CommonMark parse (or, with `gfm`, a GFM parse) reads from the Markdown,
@@ -1278,6 +1272,37 @@ describe('earthquake_get_event — USGS text products on the wire (issue #109)',
         ),
     );
   }
+
+  it('keeps literal CDATA in notices, impact and summaries on both surfaces and event detail', async () => {
+    const event = JSON.parse(fixture(T7ZP));
+    const products = event.properties.products;
+    products['general-header'][0].contents[''].bytes = '<![CDATA[<b>note</b>]]>';
+    products['impact-text'][0].contents[''] = {
+      bytes: '<![CDATA[*damage* &amp; loss]]>',
+      contentType: '1',
+    };
+    products['general-text'][0].contents[''].bytes = '<![CDATA[summary <x>';
+    stubUsgsEvent('us6000t7zp', {}, () => Response.json(event));
+    const result = await runToolContract(earthquakeGetEvent, {
+      event_id: 'us6000t7zp',
+      include: ['summary'],
+    });
+    const detail = {
+      notices: [{ text: '<b>note</b>' }],
+      observed_impact: { text: '*damage* &amp; loss' },
+    };
+    expect(result.structuredContent).toMatchObject({ detail, summary: [{ text: 'summary <x>' }] });
+    for (const gfm of [false, true]) {
+      expect(paragraphs(markdown(result), gfm)).toEqual(
+        expect.arrayContaining(['<b>note</b>', '*damage* &amp; loss', 'summary <x>']),
+      );
+    }
+    const resource = await earthquakeEventResource.handler(
+      { event_id: 'us6000t7zp' },
+      createMockContext({ errors: earthquakeEventResource.errors }),
+    );
+    expect(resource.detail).toMatchObject(detail);
+  });
 
   it('returns the us6000t7zp notice and observed impact from the event lookup alone', async () => {
     const fetchMock = stubUsgsEvent('us6000t7zp', {}, T7ZP).fetchMock;
@@ -1477,6 +1502,40 @@ describe('earthquake_get_event — EMSC unids (issue #53)', () => {
 });
 
 describe('earthquake_get_event — finite-fault models on every surface (issue #108)', () => {
+  it('marks dimensions as unknown when USGS gives only a segment area', async () => {
+    const event = JSON.parse(fixture('us6000slss.detail.json'));
+    event.properties.products['finite-fault'] = [
+      { properties: { segments: '1', 'subfault-1-area': '24' } },
+    ];
+    stubUsgsEvent('us6000slss', {}, () => Response.json(event));
+    const result = await runToolContract(earthquakeGetEvent, { event_id: 'us6000slss' });
+    expect(result.structuredContent).toMatchObject({
+      detail: { finite_fault: { segments: [{}] } },
+    });
+    expect(markdown(result)).toContain('Segment 1: angles and dimensions unknown');
+  });
+
+  it('ends each model at its last numbered segment on the tool and resource', async () => {
+    const event = JSON.parse(fixture('us6000slss.detail.json'));
+    for (const model of event.properties.products['finite-fault']) model.properties.segments = '4';
+    stubUsgsEvent('us6000slss', {}, () => Response.json(event));
+    const result = await runToolContract(earthquakeGetEvent, { event_id: 'us6000slss' });
+    const expected = {
+      segments: [{ strike: 199.6996 }],
+      other_models: [{ segments: [{ strike: 11.5427 }] }],
+    };
+    expect(result.structuredContent).toMatchObject({ detail: { finite_fault: expected } });
+    const text = markdown(result);
+    expect(text).toContain('Segment 1: strike 199.6996°');
+    expect(text).toContain('Segment 1: strike 11.5427°');
+    expect(text).not.toContain('Segment 2:');
+    const resource = await earthquakeEventResource.handler(
+      { event_id: 'us6000slss' },
+      createMockContext({ errors: earthquakeEventResource.errors }),
+    );
+    expect(resource.detail?.finite_fault).toMatchObject(expected);
+  });
+
   it('carries both us6000slss models on structuredContent, content[], and the resource', async () => {
     const { urls } = stubUsgsEvent('us6000slss');
     const result = await runToolContract(earthquakeGetEvent, { event_id: 'us6000slss' });
@@ -1497,10 +1556,7 @@ describe('earthquake_get_event — finite-fault models on every surface (issue #
     expect(resource.detail?.finite_fault).toStrictEqual(detail.finite_fault);
     expect(urls).toHaveLength(2);
 
-    const html = marked.parse(
-      (result.content as { text: string }[]).map((block) => block.text).join('\n'),
-      { async: false },
-    );
+    const html = marked.parse(markdown(result), { async: false });
     expect(html).toContain(
       '<strong>Finite fault:</strong> Model plane (segment 1): length 103.125 km, width 108.2433 km | Segment 1: strike 199.6996°, dip 58.609°, length 57.1476 km, width 49.0934 km | Updated: 2026-04-02T02:10:32.508Z | Model: <a href="https://earthquake.usgs.gov/product/finite-fault/us6000slss_1/us/1775095832508/FFM.geojson">',
     );

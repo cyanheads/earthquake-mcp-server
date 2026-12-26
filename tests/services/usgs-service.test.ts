@@ -1715,6 +1715,58 @@ describe('UsgsService.getEvent — finite-fault models and segments (issue #108)
     return detail?.finite_fault;
   }
 
+  it('preserves segment positions for area alone, nonnumeric dimensions and zero dip', async () => {
+    const properties = {
+      segments: '3',
+      'segment-1-dip': '0',
+      'subfault-2-length': 'nan',
+      'subfault-3-area': '24',
+    };
+    expect(await faultDetail([{ properties }])).toStrictEqual({ segments: [{ dip: 0 }, {}, {}] });
+  });
+
+  it.each([
+    ['segment-1-strike', { strike: 30 }],
+    ['segment-1-dip', { dip: 30 }],
+    ['subfault-1-length', { length_km: 30 }],
+    ['subfault-1-width', { width_km: 30 }],
+    ['subfault-1-area', {}],
+  ] as const)('ends at the last indexed field (%s)', async (key, segment) => {
+    const properties = { segments: '4', [key]: '30' };
+    expect(await faultDetail([{ properties }])).toStrictEqual({ segments: [segment] });
+  });
+
+  it('bounds sparse models independently and leaves interior gaps in place', async () => {
+    const fault = await faultDetail([
+      { properties: { segments: '4', 'segment-1-strike': '10', 'segment-3-dip': '30' } },
+      {
+        code: 'second',
+        properties: { segments: '7', 'segment-1-dip': '45', 'segment-7-dip': '5' },
+      },
+      { code: 'third', properties: { segments: '2', 'subfault-3-area': '10', 'model-width': '4' } },
+    ]);
+    expect(fault).toStrictEqual({
+      segments: [{ strike: 10 }, {}, { dip: 30 }],
+      other_models: [
+        { code: 'second', segments: [{ dip: 45 }] },
+        { code: 'third', plane_width_km: 4 },
+      ],
+    });
+  });
+
+  it('omits segments without an in-range USGS field', async () => {
+    const properties = {
+      segments: '3',
+      'segment-02-strike': '10',
+      'segment-1-width': '12',
+      'subfault-1-dip': '5',
+      'model-width': '20',
+    };
+    expect(await faultDetail([{ properties }])).toStrictEqual({ plane_width_km: 20 });
+    expect(await faultDetail([{ properties: { segments: '2' } }])).toBeUndefined();
+    expect(await faultDetail([{ properties: null }])).toBeUndefined();
+  });
+
   it('keeps a model that publishes only its update time to version_updated (nc72282711)', async () => {
     expect((await captureDetail('nc72282711'))?.finite_fault).toStrictEqual({
       version_updated: '2014-09-02T14:44:53.313Z',

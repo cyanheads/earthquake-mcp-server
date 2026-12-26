@@ -207,7 +207,7 @@ const finiteFaultModelFields = {
     .array(FiniteFaultSegmentSchema)
     .optional()
     .describe(
-      'Fault segments in USGS order, segment 1 first; an empty entry is a segment USGS published no value for. Segments can lie end to end or stack down dip, so never sum their lengths or widths.',
+      'Fault segments in USGS order, from segment 1 through the last numbered field within both the declared segment count and the number of properties on the model. Empty entries preserve positions with no usable angles or dimensions. Segments can lie end to end or stack down dip, so never sum their lengths or widths.',
     ),
   model_url: z.string().optional().describe('URL of the finite-fault model file.'),
 };
@@ -217,7 +217,7 @@ type FiniteFaultModelOutput = z.infer<z.ZodObject<typeof finiteFaultModelFields>
 const EventTextField = z
   .string()
   .describe(
-    'Plain text. Published plain text is kept as is; HTML is converted, with headings and paragraphs separated by blank lines, list items starting "- ", superscript letters and digits starting "^", and link and image URLs in parentheses after their text.',
+    'Plain text, trimmed with normalized line endings. In converted HTML, blank lines separate headings and paragraphs. Unordered items start with "- " and ordered items with numbers ("1. ", "2. ", …). Superscript letters and digits start with "^". Link and image URLs follow their text in parentheses.',
   );
 
 /** One USGS text product's text, with the version it came from. */
@@ -315,7 +315,7 @@ export const EarthquakeDetailSchema = z.object({
         .number()
         .optional()
         .describe(
-          'Double-couple share of the preferred tensor, as published: usually a 0–1 fraction; some tensors (recent NN ones) publish a percentage, so read a value above 1 as a percent.',
+          'Double-couple share of the preferred tensor, as published. Usually a 0–1 fraction. Read values above 1 as percentages.',
         ),
       source: z
         .string()
@@ -493,7 +493,7 @@ function formatFiniteFaultModel(model: FiniteFaultModelOutput): string {
         segment.length_km !== undefined ? `length ${segment.length_km} km` : undefined,
         segment.width_km !== undefined ? `width ${segment.width_km} km` : undefined,
       ].filter((value) => value !== undefined);
-      return `Segment ${index + 1}: ${values.length > 0 ? values.join(', ') : 'not published'}`;
+      return `Segment ${index + 1}: ${values.length > 0 ? values.join(', ') : 'angles and dimensions unknown'}`;
     }),
   ];
   if (model.version_updated) parts.push(`Updated: ${literalText(model.version_updated)}`);
@@ -853,7 +853,7 @@ export const EventMomentTensorSchema = z
       .number()
       .optional()
       .describe(
-        'Double-couple share as published: usually a 0–1 fraction; some tensors (recent NN ones) publish a percentage, so read a value above 1 as a percent.',
+        'Double-couple share as published. Usually a 0–1 fraction. Read values above 1 as percentages.',
       ),
     nodal_plane_1: NodalPlaneSchema.optional().describe(
       'First nodal plane, if strike, dip, and rake are all published; either plane may be the fault.',

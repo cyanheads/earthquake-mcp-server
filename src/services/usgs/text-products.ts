@@ -86,9 +86,8 @@ function urlResolver(contents: ProductContents): (reference: string) => string |
  * dropped, headings and other blocks become paragraphs separated by a blank line, `br` breaks
  * the line, list items start with `- ` (`1. ` in an ordered list), a superscript letter or
  * digit starts with `^`, and a link or image keeps its URL in parentheses after its text.
- * Unclosed and unquoted markup reads as a browser reads it. Each token costs constant work —
- * no open-element stack is searched and the text already written is never read back — so the
- * cost is linear in the input.
+ * CDATA keeps its literal text, including an unfinished section's tail. Conversion stays
+ * linear because each span is consumed once without searching the open-element stack.
  */
 export function htmlToText(
   html: string,
@@ -261,8 +260,14 @@ export function htmlToText(
       onopentagend: () => open(tag),
       onselfclosingtag: () => open(tag),
       onclosetag: (start, end) => close(html.slice(start, end).toLowerCase()),
-      oncdata: ignore,
-      oncomment: ignore,
+      oncdata: (start, end, endOffset) => text(html.slice(start, end - endOffset)),
+      oncomment: (start, end, endOffset) => {
+        /** In HTML mode the tokenizer reports unfinished CDATA as a comment starting
+         * just after `<!`. A real comment can also begin with `[CDATA[`. */
+        if (endOffset === 0 && html.startsWith('<![CDATA[', start - 2)) {
+          text(html.slice(start + '[CDATA['.length, end));
+        }
+      },
       ondeclaration: ignore,
       onprocessinginstruction: ignore,
       onend: ignore,

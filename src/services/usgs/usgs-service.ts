@@ -257,31 +257,45 @@ function projectGroundFailureHazard(
 }
 
 /**
- * Project one `finite-fault` product. `model-length` × `model-width` is segment 1's model
- * plane: the grid USGS inverted over, larger than the area that slipped. Each of the
- * `segments` segments carries its own published strike, dip, and size; a segment keeps its
- * place in USGS order even when it publishes no value, and a count that is not a positive
- * integer yields no segments.
+ * Keep USGS numbering through the last indexed field, including gaps. The number of
+ * properties bounds both the search and the result. An area alone marks a position
+ * even though the projection exposes only angles and dimensions.
  */
+function projectSegments(props: UsgsFiniteFaultProperties) {
+  const count = num(props.segments);
+  if (count === undefined || !Number.isSafeInteger(count) || count < 1) return;
+
+  let last = Math.min(count, Object.keys(props).length);
+  while (last > 0) {
+    if (
+      Object.hasOwn(props, `segment-${last}-strike`) ||
+      Object.hasOwn(props, `segment-${last}-dip`) ||
+      Object.hasOwn(props, `subfault-${last}-length`) ||
+      Object.hasOwn(props, `subfault-${last}-width`) ||
+      Object.hasOwn(props, `subfault-${last}-area`)
+    )
+      break;
+    last--;
+  }
+  if (!last) return;
+  return Array.from({ length: last }, (_, index) => {
+    const n = index + 1;
+    return {
+      ...maybe('strike', num(props[`segment-${n}-strike`])),
+      ...maybe('dip', num(props[`segment-${n}-dip`])),
+      ...maybe('length_km', num(props[`subfault-${n}-length`])),
+      ...maybe('width_km', num(props[`subfault-${n}-width`])),
+    };
+  });
+}
+
+/** The model plane is segment 1's inversion grid, larger than the area that slipped. */
 function projectFiniteFaultModel(product: UsgsProduct<UsgsFiniteFaultProperties>) {
   const props = product.properties;
-  const count = num(props?.segments);
-  const segments =
-    count !== undefined && Number.isSafeInteger(count) && count > 0
-      ? Array.from({ length: count }, (_, index) => {
-          const n = index + 1;
-          return {
-            ...maybe('strike', num(props?.[`segment-${n}-strike`])),
-            ...maybe('dip', num(props?.[`segment-${n}-dip`])),
-            ...maybe('length_km', num(props?.[`subfault-${n}-length`])),
-            ...maybe('width_km', num(props?.[`subfault-${n}-width`])),
-          };
-        })
-      : undefined;
   return {
     ...maybe('plane_length_km', num(props?.['model-length'])),
     ...maybe('plane_width_km', num(props?.['model-width'])),
-    ...maybe('segments', segments),
+    ...maybe('segments', props ? projectSegments(props) : undefined),
     ...maybe('model_url', contentUrl(product, 'FFM.geojson', 'basic_inversion.param')),
     ...maybe('version_updated', productUpdateTimeIso(product.updateTime)),
   };

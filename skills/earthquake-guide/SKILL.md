@@ -4,7 +4,7 @@ description: Gates and workflows for the earthquake_* tools (USGS ComCat and EMS
 license: Apache-2.0
 metadata:
   author: "cyanheads"
-  version: "1.6"
+  version: "1.7"
 ---
 
 ## Scope
@@ -54,7 +54,7 @@ Catalog records of past seismic events from two independent global catalogs, plu
 
 **Does the solution hold up.** On `earthquake_get_event`:
 - **Preferred origin:** Screen USGS search or feed rows using station count, azimuthal gap, nearest-station distance, and residual. Open `detail.origin` for the errors and depth type of an individual solution. A missing measure leaves its quality unknown.
-- **Focal mechanism:** `detail.moment_tensor.nodal_planes_from` identifies the product supplying the planes, including standalone focal-mechanism products. Either nodal plane can be the fault. `percent_double_couple` is usually a 0–1 fraction, but some tensors (recent NN ones) publish a percentage: read a value above 1 as a percent before comparing two events.
+- **Focal mechanism:** `detail.moment_tensor.nodal_planes_from` identifies the product supplying the planes, including standalone focal-mechanism products. Either nodal plane can be the fault. `percent_double_couple` retains the published value, usually a 0–1 fraction. Before comparing solutions, read values above 1 as percentages.
 - **`moment_tensors`:** every contributed tensor, preferred first, with no extra request. Request it when depth or planes are in question: centroid depths and planes differ between solutions, and only a spread across independent solutions says whether the depth holds. One solution can appear under two codes; it is not two confirmations.
 - **`origins`:** returns every origin product filed for the event, preferred first. Use the row’s `event_id` when present. A contributor can publish another network’s solution. `ci38457511` has five: `ci` (preferred), `us`, a second `us` row carrying the ISC-GEM solution, and solutions from the tsunami warning centers `pt` and `at`, both at 100 km with no depth type. An `at` row without a nearest-station distance or location error published a placeholder there or nothing; neither is a measurement. Weigh the network solutions; a tsunami-center quick solution is not a disagreement about depth.
 - **`magnitudes`:** compares scales type by type. A magnitude's `uncertainty` is not comparable with another's unless both carry the same `confidence_level`; one without a level is not a smaller error than one with it.

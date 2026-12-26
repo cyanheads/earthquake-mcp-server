@@ -85,6 +85,30 @@ describe('htmlToText — structure', () => {
 });
 
 describe('htmlToText — tolerance (issue #109 acceptance)', () => {
+  it('keeps comment lookalikes and hidden markup out of the converted text', () => {
+    expect(html('a<!--[CDATA[hidden]]-->b<!--[CDATA[unfinished')).toBe('ab');
+    expect(
+      html(
+        '<title><![CDATA[x]]></title><style><![CDATA[y]]></style><script><![CDATA[z]]></script>ok',
+      ),
+    ).toBe('ok');
+    expect(projectTexts([inline('<![CDATA[x]]>', 'text/plain')])).toEqual([
+      { text: '<![CDATA[x]]>' },
+    ]);
+  });
+
+  it.each([
+    ['a<![CDATA[<b>x</b>]]>b', 'a<b>x</b>b'],
+    ['a<![CDATA[<b>x</b>', 'a<b>x</b>'],
+    ['<![CDATA[x]]', 'x]]'],
+    ['<![CDATA[x]]]> &amp; <![CDATA[&amp;]]>', 'x] & &amp;'],
+    ['<![CDATA[]]>a<![CDATA[', 'a'],
+    ['<ol><li><![CDATA[ a  b ]]><li><sup><![CDATA[2]]></sup></ol>', '1. a b\n2. ^2'],
+    ['<a href="ref"><![CDATA[one]]><![CDATA[two]]></a>', 'onetwo (ref)'],
+  ])('keeps CDATA literal in %s', (markup, expected) => {
+    expect(html(markup)).toBe(expected);
+  });
+
   it('reads an unquoted attribute split across lines, as us6000tgb9 publishes it', () => {
     expect(
       html(
@@ -325,6 +349,8 @@ describe('htmlToText — conversion cost (timing)', () => {
     ['ampersands with no semicolon', (size) => '&'.repeat(size)],
     ['numeric openers with no semicolon', (size) => '&#'.repeat(size / 2)],
     ['an unclosed comment before long text', (size) => `<!--${'x '.repeat(size / 2)}`],
+    ['many CDATA sections', (size) => '<![CDATA[x]]>'.repeat(size / 13)],
+    ['unfinished CDATA with repeated openers', (size) => '<![CDATA['.repeat(size / 9)],
     ['an unclosed script before long text', (size) => `<script>${'x '.repeat(size / 2)}`],
     ['one huge attribute value', (size) => `<a href="${'x&amp;'.repeat(size / 6)}">y</a>`],
     ['many tiny tags', (size) => '<i>x</i>'.repeat(size / 8)],
