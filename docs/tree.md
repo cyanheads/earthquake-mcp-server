@@ -1,6 +1,6 @@
 # earthquake-mcp-server - Directory Structure
 
-Generated on: 2026-12-17 19:00:33
+Generated on: 2026-12-28 13:54:36
 
 ```text
 earthquake-mcp-server/
@@ -138,7 +138,6 @@ earthquake-mcp-server/
 │   ├── lint-mcp.ts
 │   ├── lint-packaging.ts
 │   ├── list-skills.ts
-│   ├── prune-musl-packages.ts
 │   ├── release-github.ts
 │   ├── split-changelog.ts
 │   └── tree.ts
@@ -161,6 +160,7 @@ earthquake-mcp-server/
 │   │       │   ├── earthquake-get-event.tool.ts
 │   │       │   ├── earthquake-get-feed.tool.ts
 │   │       │   └── earthquake-search-events.tool.ts
+│   │       ├── count-series.ts
 │   │       ├── fdsn-dates.ts
 │   │       ├── fdsn-error.ts
 │   │       ├── limit-clamp.ts
@@ -169,9 +169,11 @@ earthquake-mcp-server/
 │   │       └── vocabulary-notice.ts
 │   ├── services/
 │   │   ├── emsc/
+│   │   │   ├── emsc-products.ts
 │   │   │   └── emsc-service.ts
 │   │   ├── usgs/
 │   │   │   ├── aftershock-forecast.ts
+│   │   │   ├── city-shaking.ts
 │   │   │   ├── deleted-event.ts
 │   │   │   ├── dyfi-places.ts
 │   │   │   ├── event-id.ts
@@ -180,11 +182,13 @@ earthquake-mcp-server/
 │   │   │   ├── pager-estimates.ts
 │   │   │   ├── product-fields.ts
 │   │   │   ├── quakeml.ts
+│   │   │   ├── shake-alert.ts
 │   │   │   ├── shakemap-maxima.ts
 │   │   │   ├── text-products.ts
 │   │   │   ├── types.ts
 │   │   │   └── usgs-service.ts
 │   │   ├── feed-snapshots.ts
+│   │   ├── origin-times.ts
 │   │   └── upstream-call.ts
 │   └── index.ts
 ├── tests/
@@ -210,6 +214,7 @@ earthquake-mcp-server/
 │   │       ├── nc72282711.moment-tensors.detail.json
 │   │       ├── nc75458907.detail.json
 │   │       ├── nc75458907.forecast.json
+│   │       ├── nn00914068.shake-alert.json
 │   │       ├── us10003re5.detail.json
 │   │       ├── us1000778i.detail.json
 │   │       ├── us6000m0xl.phase-data.xml
@@ -228,6 +233,7 @@ earthquake-mcp-server/
 │   │       ├── us6000u18k.forecast.json
 │   │       ├── us6000u18k.impact-text.json
 │   │       ├── us6000u18k.pager.alerts.json
+│   │       ├── us6000u18k.pager.cities.json
 │   │       ├── us6000u18k.pager.comments.json
 │   │       ├── us6000u18k.pager.exposures.json
 │   │       ├── us6000u214.pager.alerts.json
@@ -250,18 +256,22 @@ earthquake-mcp-server/
 │   ├── services/
 │   │   ├── cancellation.test.ts
 │   │   ├── dyfi-places.test.ts
+│   │   ├── emsc-products.test.ts
 │   │   ├── emsc-service.test.ts
 │   │   ├── event-includes.test.ts
 │   │   ├── feed-snapshots.test.ts
 │   │   ├── moment-tensor.test.ts
+│   │   ├── shake-alert.test.ts
 │   │   ├── text-products.test.ts
 │   │   ├── upstream-call.test.ts
 │   │   └── usgs-service.test.ts
 │   └── tools/
 │       ├── advertised-wire-contract.test.ts
+│       ├── count-intervals.test.ts
 │       ├── date-midnight-contract.test.ts
 │       ├── earthquake-count-events-edge-cases.test.ts
 │       ├── earthquake-count-events.tool.test.ts
+│       ├── earthquake-event-products-wire.test.ts
 │       ├── earthquake-get-event-edge-cases.test.ts
 │       ├── earthquake-get-event-wire.test.ts
 │       ├── earthquake-get-event.tool.test.ts
@@ -269,8 +279,10 @@ earthquake-mcp-server/
 │       ├── earthquake-get-feed.tool.test.ts
 │       ├── earthquake-search-events-edge-cases.test.ts
 │       ├── earthquake-search-events.tool.test.ts
+│       ├── emsc-enrichment.test.ts
 │       ├── fdsn-error.test.ts
 │       ├── feed-retention.test.ts
+│       ├── form-inputs.test.ts
 │       ├── limit-clamp.test.ts
 │       ├── paging-wire.test.ts
 │       ├── query-params.test.ts

@@ -3,9 +3,9 @@
 **Server:** earthquake-mcp-server
 **Package:** `@cyanheads/earthquake-mcp-server`
 **Version:** 0.6.1
-**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.27`
-**Engines:** Bun ≥1.4.4, Node ≥24.0.0
-**MCP SDK:** `@modelcontextprotocol/server` ^2.5.0
+**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.29`
+**Engines:** Bun ≥1.5.0, Node ≥24.0.0
+**MCP SDK:** `@modelcontextprotocol/server` ^2.6.0
 **Zod:** ^4.6.7
 
 > **Read the framework docs first:** `node_modules/@cyanheads/mcp-ts-core/CLAUDE.md` contains the full API reference — builders, Context, error codes, exports, patterns. This file covers server-specific conventions only.
@@ -48,11 +48,14 @@ Tailor suggestions to what's actually missing or stale — don't recite the full
 Use the existing definitions as the server-specific examples:
 
 - [earthquake-search-events.tool.ts](src/mcp-server/tools/definitions/earthquake-search-events.tool.ts) builds the shared FDSN query, calls the selected service, and enriches both client surfaces with the effective query, pagination, and ignored filters.
-- [earthquake-get-event.tool.ts](src/mcp-server/tools/definitions/earthquake-get-event.tool.ts) normalizes USGS event page URLs through [event-id.ts](src/services/usgs/event-id.ts), routes an EMSC unid (`^\d{8}_\d{7}$`) to EMSC and every other ID to USGS, and returns the normalized event, optional analysis products (including `detail.losspager.version_updated`, `detail.ground_failure` hazard/population estimates, `detail.finite_fault` with `segments` and `other_models`, `detail.notices`, and `detail.observed_impact`), and the opt-in `include` groups (`origins`, `magnitudes`, `moment_tensors`, `arrivals`, `aftershock_forecast` with optional `forecast_version` returning a single forecast or chronological `aftershock_forecasts`, `pager` with optional `pager_version` returning `pager` or `pager_versions`, `dyfi_places`, and `summary`; [event-includes.ts](src/services/usgs/event-includes.ts)); its formatter renders all of them.
-- `detail.moment_tensor` can carry nodal planes from a standalone `focal-mechanism`. `nodal_planes_from` identifies the plane source, while scalar metadata comes from the preferred moment tensor, the first row of the `moment_tensors` include. `percent_double_couple` retains the published value, usually a 0–1 fraction. Values above 1 are percentages.
-- Text products ([text-products.ts](src/services/usgs/text-products.ts)) feed `detail.notices`, `detail.observed_impact`, and the `summary` include. They read only inline text, convert HTML with htmlparser2's streaming `Tokenizer`, and render through the literal-text escaper. Origins from `at` omit placeholder distances and zero location errors ([event-includes.ts](src/services/usgs/event-includes.ts) `originLocationQuality`); other networks' zeros stay.
+- [earthquake-count-events.tool.ts](src/mcp-server/tools/definitions/earthquake-count-events.tool.ts) pins an interval query’s end for both reads. [count-series.ts](src/mcp-server/tools/count-series.ts) groups complete origin rows by UTC day, month or year, clipping edge periods and including a USGS endpoint in the last bucket. EMSC excludes the end. Check every fractional digit and reject the series on a repeated event ID or out-of-window origin. Page only the buckets (366 per call), preserving the full window total. Reuse `nextStart` as `start_time` with the pinned end and other inputs. A count above 20,000, a full 20,000 rows or a failed secondary read leaves the original count with a notice.
+- [earthquake-get-event.tool.ts](src/mcp-server/tools/definitions/earthquake-get-event.tool.ts) routes EMSC unids (`^\d{8}_\d{7}$`) to SeismicPortal and USGS IDs and event page URLs to ComCat. [event-includes.ts](src/services/usgs/event-includes.ts) deduplicates requested groups. USGS `origins`, `moment_tensors` and `summary` need no download. `magnitudes` and `arrivals` share QuakeML. `aftershock_forecast` and `pager` share a history lookup for `first` or `all`. Keep PAGER regional `context` separate from observed impact. `dyfi_places`, preferred PAGER `city_shaking` (independent of `pager_version`) and `shake_alert` each add at most one download. ShakeAlert accepts legacy initial messages and metadata-only `MISSED` products. The event plus all `latest` groups takes up to nine requests before retries.
+- [emsc-products.ts](src/services/emsc/emsc-products.ts) validates [EMSC-CSEM](https://www.seismicportal.eu/terms.html) felt-report counts for the returned search page (batches of 400) or verified event. Limit all automatic report batches and their retries together to one `REQUEST_TIMEOUT_MS` within the call deadline. Preserve listed zeros, omit unlisted `emsc_felt_reports`, and flag incomplete reads with top-level `feltReportsUnavailable`. `felt` and `min_felt` remain USGS DYFI only. EMSC has no `detail`. Requested `moment_tensors` load independently, preferred first, with double-couple fractions. Use `not_read_from_source` for EMSC `origins`, `magnitudes` and `arrivals`, `not_published` for missing data and `fetch_failed` for failed reads.
+- USGS `detail.moment_tensor` can carry nodal planes from a standalone `focal-mechanism`. `nodal_planes_from` identifies the plane source, while scalar metadata comes from the preferred moment tensor, the first row of the `moment_tensors` include. `percent_double_couple` retains the published value, usually a 0–1 fraction. Values above 1 are percentages.
+- Text products ([text-products.ts](src/services/usgs/text-products.ts)) feed `detail.notices`, `detail.observed_impact`, and the `summary` include. They read only inline text, convert HTML with htmlparser2's streaming `Tokenizer`, and render through the literal-text escaper. Keep the first distinct converted impact statement and its timestamp, then each further one in `other_statements`. Origins from `at` omit placeholder distances and zero location errors ([event-includes.ts](src/services/usgs/event-includes.ts) `originLocationQuality`); other networks' zeros stay.
+- USGS `detail.sequence` describes a catalog search, independent of forecast regions. Never fetch `detail.links` targets or infer current alerts from historical bulletins. Keep each `finite_fault` model’s optional magnitude and top depth separate from event values. Expose peak patch slip only for model updates on or after `SLIP_CUTOFF_UTC`.
 - ShakeMap maxima, the event-level `mmi`, and the `min_mmi` filter describe the strongest modeled shaking on land; offshore shaking can be stronger.
-- [earthquake-event.resource.ts](src/mcp-server/resources/definitions/earthquake-event.resource.ts) decodes percent-encoded URIs, normalizes USGS event page URLs through [event-id.ts](src/services/usgs/event-id.ts), and exposes the same event and `detail` projection through a resource URI, without `include`.
+- [earthquake-event.resource.ts](src/mcp-server/resources/definitions/earthquake-event.resource.ts) decodes percent-encoded URIs, normalizes USGS event page URLs through [event-id.ts](src/services/usgs/event-id.ts), and exposes the same default event, USGS `detail` and EMSC report status through a resource URI, without `include`.
 
 Service clients use `fetchWithTimeout` and `withRetry` with `ctx.signal`. When mapping upstream failures onto a declared reason, retain an explicit `retryable: false` and provide matching recovery text. Captured upstream error bodies stay on the server. A 2xx JSON body goes through [src/services/upstream-call.ts](src/services/upstream-call.ts): `readResponseText` gives a dropped connection the source-specific `ServiceUnavailable` message and keeps the framework error as the cause. `parseJsonBody` checks the document shape and throws `malformedResponse` (`data.reason: 'malformed_response'`) for a mismatch, which `isTransientUpstream` excludes from retries. A normalizer missing a field the source always publishes throws `malformedResponse` too.
 
@@ -62,7 +65,7 @@ Service clients use `fetchWithTimeout` and `withRetry` with `ctx.signal`. When m
 
 Search and feed `limit` share one cap, `MAX_LIMIT` (1,000), through [src/mcp-server/tools/limit-clamp.ts](src/mcp-server/tools/limit-clamp.ts): `limitSchema(describe)` advertises no maximum and `clampLimit()` reduces a larger value to the cap with a notice, a log line, and an `earthquake.limit.clamps` count. `EARTHQUAKE_CLAMP_LIMITS=false` makes the schema advertise and enforce `maximum: 1000` instead. The bounds are `z.lazy` and the description is a getter that passes the active mode's cap clause to `describe`, so both read the setting after `createApp()` loads `.env`; never read `getServerConfig()` at module load.
 
-Event lookups, feeds, searches, and counts each run under one 50-second deadline across every request and retry, inside the MCP SDK clients' 60-second default timeout; an event's product downloads share the lookup's deadline, and a search's count lookup gets what remains of the search's. On feed, search, and count calls, `withTimeoutExpansion` ([src/services/upstream-call.ts](src/services/upstream-call.ts)) caps attempt 1 at `Math.min(REQUEST_TIMEOUT_MS, remainingMs)`, expands a retry immediately after a local `FetchTimeout` to the remaining call deadline, and resets any other transient failure back to the per-attempt cap. The vocabulary read ([vocabulary-notice.ts](src/mcp-server/tools/vocabulary-notice.ts), `UsgsService.getVocabulary`) runs on a zero USGS search or count with type filters, and on a nonzero USGS count or first search page with a comma-separated `event_type` list containing non-empty members (single-value filters skip the lookup on nonzero calls); it is one attempt bounded by `REQUEST_TIMEOUT_MS` and what remains of the call's deadline, any failure leaves the result unexplained, and the parsed list is cached on the service for 24 hours.
+Event lookups, feeds, searches, and counts each run under one 50-second deadline across every request and retry, inside the MCP SDK clients' 60-second default timeout; an event's product downloads share the lookup's deadline, and a search's count lookup gets what remains of the search's. On feed and FDSN search, count and origin-time requests, `withTimeoutExpansion` ([src/services/upstream-call.ts](src/services/upstream-call.ts)) caps attempt 1 at `Math.min(REQUEST_TIMEOUT_MS, remainingMs)`, expands a retry immediately after a local `FetchTimeout` to the remaining call deadline, and resets any other transient failure back to the per-attempt cap. The vocabulary read ([vocabulary-notice.ts](src/mcp-server/tools/vocabulary-notice.ts), `UsgsService.getVocabulary`) runs on a zero USGS search or count with type filters, and on a nonzero USGS count or first search page with a comma-separated `event_type` list containing non-empty members (single-value filters skip the lookup on nonzero calls); it is one attempt bounded by `REQUEST_TIMEOUT_MS` and what remains of the call's deadline, any failure leaves the result unexplained, and the parsed list is cached on the service for 24 hours.
 
 ### Session mode
 
@@ -143,19 +146,25 @@ src/
   config/
     server-config.ts                    # Server-specific env vars (Zod schema)
   services/
+    origin-times.ts                      # FDSN text rows for UTC calendar counts
     usgs/
       usgs-service.ts                    # USGS feeds, queries, counts, event detail
       event-id.ts                        # USGS event page URL extraction and validation
-      event-includes.ts                  # Event include groups (origins, QuakeML, moment tensors, forecast and PAGER version histories, DYFI places, summary)
+      event-includes.ts                  # USGS product downloads and version selection
+      city-shaking.ts                    # Preferred PAGER city estimates
+      shake-alert.ts                     # Post-event summaries and missed alerts
       dyfi-places.ts                     # RFC 4180 CSV parser and projection for DYFI cdi_zip.txt
       moment-tensor.ts                   # Preferred-tensor projection for detail and every contributed tensor for moment_tensors
       text-products.ts                   # USGS text products (notices, observed impact, summary): inline text, HTML to plain text
       types.ts                           # Shared seismic domain types
     emsc/
       emsc-service.ts                    # EMSC queries, counts, and by-ID lookup
+      emsc-products.ts                   # Felt reports and contributed moment tensors
   mcp-server/
-    tools/definitions/
-      [tool-name].tool.ts               # Tool definitions
+    tools/
+      count-series.ts                    # UTC calendar buckets and continuation
+      definitions/
+        [tool-name].tool.ts             # Tool definitions
     resources/definitions/
       [resource-name].resource.ts       # Resource definitions
 ```
@@ -251,8 +260,8 @@ When you complete a skill's checklist, check the boxes and add a completion time
 | `bun run test` | Run tests (Vitest — use `bun run test`, not `bun test`) |
 | `bun run changelog:build` | Regenerate `CHANGELOG.md` from `changelog/*.md` |
 | `bun run changelog:check` | Verify `CHANGELOG.md` is in sync (used by devcheck) |
-| `bun run lint:mcp` | Validate MCP definitions against spec |
-| `bun run lint:packaging` | Packaging surface checks — `package.json` `author`, `server.json`/`manifest.json` env-var parity, `.mcpbignore` coverage, plugin manifests, the published `skills/` tree (run by devcheck) |
+| `bun run lint:mcp` | Run the MCP definition linter standalone (rule catalog in the `api-linter` skill) |
+| `bun run lint:packaging` | Check package author, `server.json`/`manifest.json` env-var parity, `.mcpbignore` coverage, plugin manifests, the published `skills/` tree, and a shared `@opentelemetry/api` version for the framework and the OTel SDK (run by devcheck) |
 | `bun run list-skills` | List skills in `framework-skills/` with name + description |
 | `bun run bundle` | Build, pack, and clean `dist/earthquake-mcp-server.mcpb` for one-click Claude Desktop install |
 | `bun run release:github` | Create GitHub Release from the current tag — attaches `.mcpb` bundle, uses tag subject as title |
@@ -282,6 +291,8 @@ bun publish --access public
 
 docker buildx build --platform linux/amd64,linux/arm64 \
   --build-arg APP_VERSION=<version> \
+  --build-arg BUILD_DATE=<UTC timestamp in RFC 3339> \
+  --build-arg VCS_REF=<release commit SHA> \
   -t ghcr.io/cyanheads/earthquake-mcp-server:<version> \
   -t ghcr.io/cyanheads/earthquake-mcp-server:latest \
   --push .
@@ -334,7 +345,8 @@ import { getMyService } from '@/services/my-domain/my-service.js';
 ## Checklist
 
 - [ ] Zod schemas: all fields have `.describe()`, only JSON-Schema-serializable types (no `z.custom()`, `z.date()`, `z.bigint()`, `z.symbol()`, `z.void()`, `z.map()`, `z.set()`, `z.function()`, `z.nan()`; no `.transform()` in `output`, though one in `input` lists as its input type)
-- [ ] Optional nested objects: handler guards for empty inner values from form-based clients (`if (input.obj?.field && ...)`, not just `if (input.obj)`). When regex/length constraints matter, use `z.union([z.literal(''), z.string().regex(...).describe(...)])` — literal variants are exempt from `describe-on-fields`.
+- [ ] For read-only tools, verify optional strings through `runToolContract`. mcp-ts-core 0.13.29 treats exact `""` as omitted when an optional string validator rejects it. Keep published validators strict, including required `event_id`. Whitespace-only handling is field-specific.
+- [ ] For optional nested objects from form clients, guard inner values (`if (input.obj?.field && ...)`) before using the object.
 - [ ] JSDoc `@fileoverview` + `@module` on every file
 - [ ] `ctx.log` for logging, `ctx.state` for storage
 - [ ] Handlers throw on failure — error factories or plain `Error`, no try/catch

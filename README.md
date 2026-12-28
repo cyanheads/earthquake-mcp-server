@@ -7,7 +7,7 @@
 
 <div align="center">
 
-[![Version](https://img.shields.io/badge/Version-0.6.1-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/earthquake-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.5.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/earthquake-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/earthquake-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.1.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4-blueviolet.svg?style=flat-square)](https://bun.sh/)
+[![Version](https://img.shields.io/badge/Version-0.6.1-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/earthquake-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.6.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/earthquake-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/earthquake-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.1.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.5.0%2B-blueviolet.svg?style=flat-square)](https://bun.sh/)
 
 </div>
 
@@ -29,7 +29,7 @@
 
 ## Overview
 
-Seismic data from USGS ComCat and the EMSC SeismicPortal. Fetch real-time earthquake feeds, search and count seismic events by time, magnitude, depth, and location, and pull full analysis detail for a single event.
+Seismic data from USGS ComCat and the [EMSC-CSEM SeismicPortal](https://www.seismicportal.eu/terms.html). Check current activity, compare events across catalogs and count them by UTC day, month or year. Runs over stdio or Streamable HTTP, including the public endpoint above.
 
 ### Tools
 
@@ -37,8 +37,8 @@ Seismic data from USGS ComCat and the EMSC SeismicPortal. Fetch real-time earthq
 |:---|:---|
 | `earthquake_get_feed` | Fetch a USGS pre-computed real-time earthquake feed by magnitude tier and time window |
 | `earthquake_search_events` | Search earthquakes by time range, magnitude, depth, location radius, PAGER alert level, felt reports, or ShakeMap and DYFI intensity |
-| `earthquake_count_events` | Count earthquakes matching filters without fetching full records |
-| `earthquake_get_event` | Fetch one earthquake by USGS ID, USGS event page URL, or EMSC unid, with USGS analysis products, notices, and observed impact, and opt-in origins, magnitudes, moment tensors, phase arrivals, aftershock forecast, PAGER loss estimates/version history, per-place DYFI intensities, and USGS written summaries |
+| `earthquake_count_events` | Count matches in either catalog, optionally grouped by UTC calendar period |
+| `earthquake_get_event` | Look up a USGS ID, USGS event page URL or EMSC unid. Read felt reports and moment tensors from either catalog, or USGS analyses, forecasts and post-event summaries |
 
 ### Resources
 
@@ -46,7 +46,7 @@ Seismic data from USGS ComCat and the EMSC SeismicPortal. Fetch real-time earthq
 |:---|:---|
 | `earthquake://feed/{magnitude_tier}/{time_window}` | First 100-event page of a USGS real-time feed, with an exact continuation URI |
 | `earthquake://feed/{magnitude_tier}/{time_window}/page/{cursor}` | Continue the retained feed generation using the returned `next_uri` |
-| `earthquake://event/{event_id}` | One earthquake by USGS ID, percent-encoded USGS event page URL, or EMSC unid as injectable context, with the same `detail` product projection as `earthquake_get_event` |
+| `earthquake://event/{event_id}` | The default event lookup, including USGS `detail` or available EMSC felt-report counts. Percent-encode USGS event page URLs |
 
 ### Skill
 
@@ -56,9 +56,11 @@ Seismic data from USGS ComCat and the EMSC SeismicPortal. Fetch real-time earthq
 
 ## Capability reference
 
+All four tools treat an exact `""` in an optional string field as omission. Defaults and `include` requirements still apply. `event_id` must be nonblank.
+
 ### `earthquake_get_feed` <sub>tool</sub>
 
-- Choose a magnitude tier (`all`, `1.0`, `2.5`, `4.5`, `significant`) and a window (`hour`, `day`, `week`, `month`). USGS caches these feeds; use `earthquake_search_events` for historical or filtered queries.
+- Choose a magnitude tier (`all`, `1.0`, `2.5`, `4.5`, `significant`, default `2.5`) and a window (`hour`, `day`, `week`, `month`, default `day`). USGS caches these feeds; use `earthquake_search_events` for historical or filtered queries.
 - Returns events, page count, generation time, and source feed URL. `all` includes microseisms; `significant` is USGS-curated using magnitude, felt reports, and PAGER impact.
 - Each page returns `limit` events (default 15), fewer only on the last page. A `limit` above 1,000 returns 1,000 with a notice naming the requested and applied values; with `EARTHQUAKE_CLAMP_LIMITS=false` it is rejected instead. `limit` applies to the first page; later pages keep the page size in the cursor. `totalCount` reports the whole feed; pass `nextCursor` back unchanged with the same tier and window.
 - Continuations read the first-read generation, unaffected by upstream edits. A blank or whitespace-only `cursor` reads as omitted (fetches the first page, applying `limit` and clamping), while any non-blank malformed cursor (including a valid token padded with whitespace) fails with `invalid_cursor`. Retention lasts up to 15 minutes, subject to capacity eviction and restart. `cursor_expired` means restart without a cursor; legacy cursors must also be restarted.
@@ -67,15 +69,16 @@ Seismic data from USGS ComCat and the EMSC SeismicPortal. Fetch real-time earthq
 
 ### `earthquake_search_events` <sub>tool</sub>
 
-- Search `usgs` or `emsc` by time, magnitude, depth, radius, or bounding box. A radius requires `latitude`, `longitude`, and `radius_km` together; box edges are independently optional, support antimeridian bounds up to ±360°, and intersect a supplied circle.
+- Search `usgs` (default) or `emsc` by time, magnitude, depth, radius, or bounding box. A radius requires `latitude`, `longitude`, and `radius_km` together; box edges are independently optional, support antimeridian bounds up to ±360°, and intersect a supplied circle.
 - Returns normalized events with `event_type`, EMSC's `event_certainty`, and USGS's `associated_ids` (other network IDs merged into the event). `ignoredFilters` names unsupported filters; `queryEcho` reports the effective query.
+- EMSC search and individual lookups return `emsc_felt_reports` when listed, including zero. An unlisted count stays absent. Neither implies nobody felt shaking. Top-level `feltReportsUnavailable: true` marks incomplete lookups and preserves successful counts. `felt` and `min_felt` remain USGS DYFI only.
 - USGS search, feed, and event records also carry published location-quality measures (`azimuthal_gap_deg`, `num_stations_used`, `minimum_distance_deg`, `standard_error_s`) and the available `product_types`. Missing measures are omitted individually.
 - Both search and count accept open `magnitude_type` values on either source; EMSC matches `magnitude_type` case-sensitively (including lowercase `mb` and `mw` and historical uppercase `ML` and `MD`) and has no `mww` — it uses `mw` for moment magnitude. `product_type` (required product, e.g. `moment-tensor`) and `review_status` (`automatic` or `reviewed`) apply only to USGS; EMSC names them in `ignoredFilters`. Blank values mean omitted.
 - `event_type`, `magnitude_type`, and `product_type` stay open strings; USGS matches them case-insensitively, and `event_type` takes a comma-separated list. USGS answers a value outside its published vocabulary with zero events, so when a USGS search's first page or a USGS count comes back empty, `notice` names each unlisted value and the listed values it equals once case and `-`, `_`, and spaces are ignored: `product_type "moment_tensor"` suggests `"moment-tensor"`. Comma-separated `event_type` lists are also checked for unlisted non-empty members on nonzero USGS counts and nonzero first search pages (empty comma segments alongside valid members are ignored; single-value filters make no lookup on nonzero calls). The vocabulary read is one attempt within the call's deadline, cached for 24 hours; if it fails, the result returns as it would without the check. EMSC publishes no vocabulary; on an EMSC zero count or empty first search page, `mww` (any case) points to `"mw"` while other mixed- or uppercase `magnitude_type` values suggest lowercase, without changing the requested value.
 - `min_mmi` (ShakeMap intensity, Modified Mercalli) and `min_cdi` (DYFI community intensity), each 1–12, select events by how strongly they shook, which a magnitude floor or `alert_level` misses. `min_mmi` matches the strongest shaking the ShakeMap models on land; shaking offshore can be stronger and is not matched. Both apply only to USGS: an event without a ShakeMap (or one with no intensity on land) or without DYFI reports never matches, and EMSC names them in `ignoredFilters`.
 - Set `start_time` and `end_time` for the origin window. To find revisions, add `updated_after` on either catalog. The default start is still 30 days before the end or now, so include an explicit start for older events.
 - All three dates accept a bare year or year and month. Missing components default to January or day 1, and single digits are padded. A date alone means midnight at the start of the day (`2026-10-10T00:00:00`). The default window treats times without an offset as UTC.
-- `queryEcho` shows the bounds sent to the catalog. USGS gets whole seconds. The server drops nonzero fractions with a notice for each supplied value, which can change which events qualify within that second. EMSC keeps fractions. Both preserve explicit offsets.
+- `queryEcho` shows the bounds sent to the catalog. USGS gets whole seconds. The server drops nonzero fractions with a notice for each supplied value, which can change which events qualify within that second. USGS includes the end instant. EMSC excludes it and keeps fractions. Both preserve explicit offsets.
 - Sort by time or magnitude in either direction. Each call requests `limit` events upstream (default 15, set by `DEFAULT_LIMIT`) and returns them all, fewer only on the last page. A `limit` above 1,000 returns 1,000 with a notice naming the requested and applied values; with `EARTHQUAKE_CLAMP_LIMITS=false` it is rejected instead. `queryEcho.limit` reports the applied limit. Continue with the returned `nextOffset` (offset plus the events returned, counting from 1) and the same filters, limit, and order. Search pages read the current catalog, so upstream edits can affect later pages.
 - Both catalogs roll a day within 1–31 that exceeds its month, hour 24, and second 60 forward with a notice. For example, `2026-02-30` becomes March 2. A month outside 1–12, day outside 1–31, hour above 24, minute above 59, or second above 60 fails locally with `invalid_date`. Strictly inverted magnitude, depth, or origin time bounds fail with `invalid_range`. Time comparisons account for offsets and rollover at the supplied precision, before any USGS truncation. Equal and single bounds remain valid.
 - A nonempty short page establishes `totalCount`; an empty first page establishes zero, while an empty later page leaves the total unknown. Full pages use a count lookup, with `countUnavailable` on failure. Feed, search, count, and event calls each share one 50-second deadline across their requests and retries; for search that includes the count lookup. Cancellation remains cancellation.
@@ -84,37 +87,44 @@ Seismic data from USGS ComCat and the EMSC SeismicPortal. Fetch real-time earthq
 
 ### `earthquake_count_events` <sub>tool</sub>
 
-- Count matches using the same filters as `earthquake_search_events`, without fetching events. Without `start_time` the window starts 30 days before `end_time` or now. `queryEcho` reports the resolved window and applied filters.
-- `exceeds_limit` flags the 20,000-event single-request threshold, not a retrieval ceiling: search offset paging can retrieve larger match sets. `max_allowed` is 20,000 for USGS and null for EMSC; `ignoredFilters` names filters the source cannot apply.
-- On a zero count, USGS `notice` names unlisted `event_type`, `magnitude_type`, or `product_type` values and EMSC `notice` points `mww` (any case) to `"mw"` or suggests lowercase for other mixed- or uppercase `magnitude_type` values. On a nonzero USGS count, comma-separated `event_type` lists are also checked for unlisted non-empty members (empty comma segments alongside valid members are ignored; single-value filters make no lookup on nonzero calls).
+- Use the same filters and type notices as `earthquake_search_events`. The default start is 30 days before `end_time` or now. Without `interval`, the server reads only the count and any vocabulary needed for type notices. `queryEcho` reports the effective window and filters, and `ignoredFilters` names unsupported filters.
+- Set `interval` to `day`, `month` or `year` for up to 366 UTC calendar `buckets` (`start`, `count`), oldest first, including zeros. The window clips the first and last periods. Internal boundaries start the next period. USGS includes the final instant in the last bucket and EMSC excludes it.
+- For `nextStart`, repeat with that `start_time`, the same `interval`, filters and `queryEcho.end_time` (pinned to now if omitted). Append only the buckets. Each `count` covers the entire window of its request, including periods beyond the page.
+- `exceeds_limit` marks more than 20,000 matches. `max_allowed` is 20,000 for USGS and null for EMSC. Above that threshold, or if the origin query returns a full 20,000 rows, repeats an event ID, includes an out-of-window origin or fails, an interval request returns the original count and a `notice` without buckets or continuation. Shorten the window or raise `min_magnitude` for a series. Search can page beyond 20,000.
 
 ---
 
 ### `earthquake_get_event` <sub>tool</sub>
 
 - Pass a plain USGS ID (e.g. `us6000sznj`), a USGS event page URL (`earthquake.usgs.gov/earthquakes/eventpage/<id>` with `https://`, `http://`, or no scheme, optional trailing slash, multi-segment tab path such as `/executive` or `/dyfi/intensity`, query, or fragment, and case-insensitive host), or an EMSC unid from a `source=emsc` search (`^\d{8}_\d{7}$`, e.g. `20190706_0000043`). EMSC unids go to EMSC SeismicPortal; USGS IDs and extracted URL IDs go to USGS. Blank IDs and invalid URL-like inputs (including an EMSC unid wrapped in a USGS URL) fail locally as invalid input naming `https://earthquake.usgs.gov/earthquakes/eventpage/<id>`.
-- A USGS event returns the normalized event plus optional `detail`: PAGER (`alert_level`, `version_updated` in ISO 8601 UTC, `report_url`), ShakeMap, DYFI, moment tensor, ground failure (`landslide_alert` and `liquefaction_alert` plus `landslide` and `liquefaction` estimate objects with `aggregate_hazard`, `hazard_alert`, `hazard_1std`, `population`, `population_alert`, and `population_1std`, preserving zeros and omitting `"None"`/unparseable 1-std ranges, with no extra request), origin quality (including `depth_type`, which separates an assigned depth from a located one; location errors that an `at` origin publishes as zero placeholders are omitted), the finite-fault model (`plane_length_km` and `plane_width_km` are segment 1's model plane, the grid USGS inverted over and larger than the area that slipped, with strike, dip, length, and width in `segments[]` through the last numbered field within both the declared segment count and the number of properties on the model and any further models in `other_models[]`), `notices` (USGS's notes on the event, such as what it was, a location or magnitude caveat, or a related event), and `observed_impact` (reported casualties and damage as USGS summarizes them, separate from PAGER's estimates). Notices and observed impact read text USGS publishes inline with the event, convert HTML to plain text with literal CDATA content, and cost no request. Groups are omitted when none of their projected fields is available; absence does not imply zero impact. `associated_ids` lists the other network IDs USGS holds for the event; an alias such as `us70004bn0` returns the preferred event (`ci38457511`) with the alias listed there.
-- An EMSC event returns the same normalized event its search result carries, with no `detail` and no `associated_ids`.
-- `include` opts into more for USGS events:
+- USGS returns the preferred ID and its `associated_ids`. For example, `us70004bn0` resolves to `ci38457511`. Optional `detail` groups include PAGER (`detail.losspager` with `alert_level`, `version_updated`, `report_url`), ShakeMap, DYFI, moment tensor, origin quality (`depth_type` distinguishes assigned depths and `at` placeholder errors are omitted), and ground failure. Missing data leaves impact unknown.
+- `detail.observed_impact` keeps the first distinct inline USGS statement and lists further distinct reports in `other_statements`, each with its own timestamp when available. Keep conflicting accounts separate. Read `detail.notices` for location, magnitude and classification caveats. Both groups use only inline text, converting HTML to plain text and preserving literal CDATA.
+- `detail.sequence` gives the USGS catalog search window and optional circle. The window can start before the mainshock or extend into the future. Use each forecast revision’s own bounds for comparisons.
+- `detail.links` lists historical impact and general links, including tsunami bulletins, regardless of the `tsunami` flag. The server never fetches them. `version_updated` dates the link product. Check [tsunami.gov](https://www.tsunami.gov/) for current alerts.
+- `detail.finite_fault` and `other_models[]` can carry each model’s `magnitude`, `magnitude_type`, `review_status`, `top_depth_km`, `segments[]` and `model_url`. Segment positions preserve gaps up to the last reported field within the declared segment count and property count. `plane_length_km` and `plane_width_km` describe the first segment’s model grid. The grid and model top do not establish rupture extent. `max_slip_m` is peak displacement on one modeled patch, shown only for models updated on or after 2019-02-22 UTC because older values can disagree with the model file.
+- EMSC returns a normalized event with available `emsc_felt_reports`, without `detail` or `associated_ids`. Only `moment_tensors` is available through `include` on EMSC. USGS supports all the groups below.
 
   | Group | Source | Extra requests |
   |:---|:---|:---|
   | `origins` | Every `origin` product in the event response, preferred first. `event_id` combines the network and event code when both are available. Rows carry `magnitude_error` where published. Nearest-station distances and location errors that `at` (tsunami warning center) origins publish as placeholders are omitted; other networks' zeros are kept | None |
   | `magnitudes` | Event-level magnitudes from the preferred `phase-data` product's QuakeML, with a station count, `uncertainty`, and `confidence_level` (percent) where published | One, shared with `arrivals` |
-  | `moment_tensors` | Every contributed moment tensor, preferred first (the one `detail.moment_tensor` reads): source, solution source, derived magnitude and depth, scalar moment, double-couple share, nodal planes, and review status. Depths and planes can disagree between solutions | None |
+  | `moment_tensors` | All contributed solutions, preferred first, with available source, magnitude, centroid depth, scalar moment, double-couple share and nodal planes. EMSC reports `percent_double_couple` as a fraction. | None on USGS, one on EMSC |
   | `arrivals` | Every phase arrival of that document's preferred origin, joined to its pick and sorted nearest first | One, shared with `magnitudes` |
   | `aftershock_forecast` | USGS probabilities and expected counts by window and magnitude, including the chance of an aftershock as large as the mainshock. When available, pass the revision’s `region` fields to `earthquake_count_events` with the window’s `start` and `end` as `start_time` and `end_time` and the bin threshold as `min_magnitude`. Published observations give the counts available when the model ran. `forecast_version` selects the preferred forecast (`latest`, default), the earliest (`first`), or the chronological history (`all`, in `aftershock_forecasts`). | One forecast download per selected version. Historical selection also reads the version list, shared with historical PAGER. |
-  | `pager` | PAGER estimates behind the alert (`version_updated`, `alert_level`, fatality and economic-loss alert levels with probability brackets in deaths and millions of USD, impact statements, and population exposed at each shaking intensity by country/region). Optional `pager_version` (requires `"pager"` in `include`, else `invalid_pager_version`): `"latest"` (default, preferred version, no `includesuperseded=true` request), `"first"` (earliest non-`pending` version's brackets and exposure via `includesuperseded=true`), or `"all"` (chronological non-`DELETE` version timeline in additive `pager_versions`, zero PAGER JSON downloads, works on pre-2017 events) | `"latest"`: 2–3; `"first"`: 3–4; `"all"`: 1 |
+  | `pager` | Fatality and economic-loss alerts, probability brackets in deaths and millions of USD, impact statements and exposure by intensity and region. Optional `pager.context` describes regional building vulnerability, past earthquakes and secondary hazards separately from observed impacts. `pager_version` selects preferred estimates (`latest`, default), earliest non-pending estimates (`first`) or a chronological non-deleted `pager_versions` timeline (`all`, including pre-2017 events). | `latest` 2–3, `first` 3–4, `all` one shared history request without estimate downloads |
   | `dyfi_places` | Per-place DYFI intensities from the preferred `dyfi` product's `cdi_zip.txt`: `places[]` sorted stably by descending CDI. `place_count` counts rows and `response_count` sums their reports, including suspect rows. This sum can differ from `detail.dyfi.responses`. Formats international `::` rows as `"City, Region, Country"` and US/PR ZIP rows as `"City, State ZIP"` preserving leading zeros. Unpaged and sizable on widely felt events | One |
   | `summary` | USGS's written summaries (key points, tectonic summary) from every `general-text` product that carries inline text, in USGS order, with each text's `version_updated` and `review_status`. HTML is converted to plain text | None |
+  | `city_shaking` | All cities from the preferred PAGER model in descending modeled MMI order, independent of `pager` and `pager_version`. Lists can be large. Zero population means unknown and is omitted. PAGER can lag ShakeMap, and timestamps alone cannot identify the input revision. | One |
+  | `shake_alert` | US West Coast post-event summary. Initial message, Wireless Emergency Alerts report and estimated city warning times are distinct. None establishes individual delivery. A `MISSED` product can return metadata alone. | Up to one |
 
-- A requested group that is not returned is listed in `unavailable_includes`: `not_published` when the event has no such product (every group on an EMSC event), no `summary` text is published inline, or its product lacks the files the group reads (PAGER products published before the JSON files existed, except `pager_version: "all"`), `fetch_failed` when the download failed, returned HTML, did not parse, pointed outside the configured USGS origin, or answered with a redirect. The event, `detail`, and other groups still return; cancellation propagates. The event request and its product downloads share one 50-second deadline.
+- `forecast_version` requires `aftershock_forecast` and `pager_version` requires `pager` (`invalid_forecast_version` or `invalid_pager_version` otherwise). All USGS groups at `latest` take up to nine requests including the event, before retries. Historical selectors share one metadata lookup.
+- `unavailable_includes` identifies missing groups. `not_published` covers missing products, files or inline text. EMSC `origins`, `magnitudes` and `arrivals` return `not_read_from_source` because the server skips EMSC XML. `fetch_failed` means a read or parse failed, including off-origin or redirected USGS downloads. Other groups and the event still return.
 - PAGER exposure rows retain the published `country_code` and add `country_name` for `XF` (California), `EU` (Central/Eastern United States), `WU` (Western United States), and `UK` (areas assigned to no country).
 - Canonical IDs and aliases match case-insensitively.
 - On a deleted USGS event, the tool and event resource return `event_deleted`. When the deleted record is available they include its UTC origin time, coordinates, and published magnitude information, with a search radius and time window for finding a possible replacement.
-- `version_updated` dates the product behind each detail group. ShakeMap also reports its revision, review state, and process time when published. PAGER can have a different review state. Ground failure identifies the ShakeMap revision it used and any published rupture-warning flag. Its estimated hazard area and one-standard-deviation range are in km² for both landslides and liquefaction.
+- `version_updated` dates the product behind each detail group. ShakeMap also reports its revision, review state, and process time when published. PAGER can have a different review state. Ground failure identifies the ShakeMap revision it used and any published rupture-warning flag. Its estimated hazard area and one-standard-deviation range are in km² for both landslides and liquefaction. The `landslide` and `liquefaction` estimates preserve zeros in `aggregate_hazard` and `population` and omit missing or unreadable `hazard_1std` and `population_1std` ranges.
 - ShakeMap reports `max_mmi`, `max_pga` (g), and `max_pgv` (cm/s) as the strongest modeled shaking on land, so offshore shaking can be stronger; the event-level `mmi` is the same value. Known legacy encodings are normalized. `code_version` identifies the producer version when published.
-- `detail.moment_tensor` can include nodal planes from a standalone `focal-mechanism`. `nodal_planes_from` identifies the product supplying the planes. Tensor metadata comes from the preferred moment tensor when available. `percent_double_couple` retains the published value, usually a 0–1 fraction. Read values above 1 as percentages. Request `moment_tensors` to compare every contributed solution.
+- `detail.moment_tensor` can include nodal planes from a standalone `focal-mechanism`. `nodal_planes_from` identifies the product supplying the planes. Tensor metadata comes from the preferred moment tensor when available. USGS `percent_double_couple` retains the published value, usually a 0–1 fraction. Read values above 1 as percentages. Request `moment_tensors` to compare every contributed solution.
 - `uncertainty` on a magnitude row is the published uncertainty in magnitude units. One without a `confidence_level` is not directly comparable with one that has it.
 
 ---
@@ -130,7 +140,7 @@ Seismic data from USGS ComCat and the EMSC SeismicPortal. Fetch real-time earthq
 
 ### `earthquake://event/{event_id}` <sub>resource</sub>
 
-- Pass a plain USGS ID, a percent-encoded USGS event page URL (`earthquake.usgs.gov/earthquakes/eventpage/<id>`), or an EMSC unid as `event_id`. Invalid URL-like inputs fail locally naming `https://earthquake.usgs.gov/earthquakes/eventpage/<id>`. Returns the same event and optional `detail` products (including `detail.losspager.version_updated`, `detail.ground_failure` hazard/population estimates, `detail.notices`, and `detail.observed_impact`) as `earthquake_get_event`; it takes no `include`.
+- Pass a plain USGS ID, a percent-encoded USGS event page URL, or an EMSC unid. The resource returns the same default `event`, optional USGS `detail` and EMSC `feltReportsUnavailable` marker as `earthquake_get_event`. Use the tool for `include` groups.
 - Uses that tool's `event_deleted`, `not_found`, `source_unavailable`, and `source_timeout` error contract.
 
 ## Features
@@ -140,7 +150,7 @@ Built on [`@cyanheads/mcp-ts-core`](https://github.com/cyanheads/mcp-ts-core): s
 USGS/EMSC-specific:
 
 - Type-safe clients for the USGS FDSN/GeoJSON API and the EMSC FDSN-WS API, normalizing both into one shared earthquake domain schema
-- Automatic retry with backoff and per-request timeouts on every upstream call; detects USGS's rate-limited/CDN failure mode (HTML served instead of GeoJSON) and maps it to a typed service-unavailable error instead of parsing it as data. A body that is not the expected document fails the same way without a retry, and a connection dropped mid-body is retried; neither passes parser or runtime text to the caller
+- Catalog requests retry transient failures with backoff. A dropped connection or HTML in place of a catalog document can be retried. A malformed document fails without a retry.
 - EMSC's two-character `evtype` code is decoded against the published event-type/certainty nomenclature into the same vocabulary USGS publishes, so `event_type` carries one meaning across both sources
 - USGS-only filters (`alert_level`, `min_felt`, `min_significance`, `min_mmi`, `min_cdi`, `event_type`, `product_type`, `review_status`) are named in `ignoredFilters` when `source=emsc`. On USGS, `event_type="earthquake"` excludes quarry blasts and other non-tectonic records.
 - No API key or rate-limit tier required — both USGS and EMSC are fully public, keyless APIs
@@ -149,7 +159,7 @@ Agent-friendly output:
 
 - Provenance — `source: "usgs" | "emsc"` on search and count responses, plus `source_catalog`/`auth` fields naming the catalog and authoritative agency, so agents can weigh two independent solutions against each other
 - Discriminated output contracts — `event_type` and EMSC's `event_certainty` preserve published classifications, with absent fields remaining unknown; `exceeds_limit`, `countUnavailable`, and `truncated` flags let callers branch on data instead of parsing prose
-- Response shaping — fields a source does not publish come back `null`, never a fabricated zero (`tsunami`, `status`, and `mmi` are always null on EMSC events); USGS-only filters dropped for an EMSC query are named in `ignoredFilters` rather than silently ignored
+- Missing values are null or absent, including `tsunami`, `status`, `mmi` and `felt` (always null on EMSC). EMSC felt-report counts remain separate from DYFI.
 - Graceful degradation — an upstream rejection surfaces the service's own explanation (offending parameter, accepted format) in the error message instead of a bare status code, a failed follow-up count degrades to `countUnavailable` rather than failing the whole search, and a failed product download lists its `include` groups as `fetch_failed` rather than failing the event lookup
 
 ## Getting started
@@ -230,7 +240,7 @@ MCP_TRANSPORT_TYPE=http MCP_HTTP_PORT=3010 bun run start:http
 
 ### Prerequisites
 
-- [Bun v1.4.4](https://bun.sh/) or higher.
+- [Bun v1.5.0](https://bun.sh/) or higher for development. The published package also runs on Node.js v24 or higher.
 - No API keys required — USGS and EMSC data is fully public.
 
 ### Installation
@@ -273,11 +283,11 @@ All configuration is validated at startup via Zod schemas in `src/config/server-
 | `LOG_TOOL_FAILURE_PAYLOADS` | Log failed tool arguments and results, redacted by key name. Secrets inside free-form values remain. | `false` |
 | `LOG_TOOL_FAILURE_PAYLOAD_MAX_BYTES` | UTF-8 byte cap per logged failure payload | `16384` |
 | `STORAGE_PROVIDER_TYPE` | Storage backend: `in-memory`, `filesystem`, `supabase`, `cloudflare-kv/r2/d1` | `in-memory` |
-| `USGS_BASE_URL` | USGS API base URL. Override for testing or mirroring. Product files (phase-data QuakeML, aftershock forecast, PAGER JSON, DYFI `cdi_zip.txt`) are fetched only on this origin, so a mirror must also serve them, with content URLs rewritten to its origin; otherwise those `include` groups report `fetch_failed`. | `https://earthquake.usgs.gov` |
-| `EMSC_BASE_URL` | EMSC API base URL. Override for testing or mirroring. | `https://www.seismicportal.eu` |
+| `USGS_BASE_URL` | USGS API base URL. Override for testing or mirroring. Product files (phase-data QuakeML, aftershock forecast, PAGER estimates and cities, ShakeAlert `summary.json`, DYFI `cdi_zip.txt`) are fetched only on this origin, so a mirror must also serve them, with content URLs rewritten to its origin; otherwise those `include` groups report `fetch_failed`. | `https://earthquake.usgs.gov` |
+| `EMSC_BASE_URL` | EMSC origin. Mirrors must serve FDSN queries, `/testimonies-ws/api/search` for felt reports and `/mtws/api/search` for requested tensors. | `https://www.seismicportal.eu` |
 | `DEFAULT_LIMIT` | Events `earthquake_search_events` returns when a call omits `limit` (1–1,000) | `15` |
 | `EARTHQUAKE_CLAMP_LIMITS` | Clamp a search or feed `limit` above 1,000 to 1,000 with a notice. `false` advertises and enforces a schema maximum of 1,000 instead. | `true` |
-| `REQUEST_TIMEOUT_MS` | Initial per-attempt HTTP timeout in milliseconds (1,000–120,000). Every feed, search, count, and event call runs under one 50-second total deadline across its requests and retries; on feed, search, and count calls, a retry immediately after a local request timeout expands to the remaining call deadline. | `10000` |
+| `REQUEST_TIMEOUT_MS` | Initial per-attempt HTTP timeout in milliseconds (1,000–120,000). Every feed, search, count, and event call runs under one 50-second total deadline across its requests and retries. Automatic EMSC felt-report requests share one `REQUEST_TIMEOUT_MS` budget within that deadline, including backoff. On feed and FDSN search, count and origin-time requests, a retry immediately after a local request timeout expands to the remaining call deadline. | `10000` |
 | `OTEL_ENABLED` | Enable OpenTelemetry | `false` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Base URL for traces (`/v1/traces`) and metrics (`/v1/metrics`); signal-specific endpoint variables override it | none |
 | `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` | Opt-in OTLP log endpoint, used as-is; the base URL never enables logs | none |
@@ -329,8 +339,9 @@ The Dockerfile defaults to HTTP transport, stateless session mode, and logs to `
 | `src/mcp-server/tools` | Tool definitions (`*.tool.ts`). Four tools across USGS and EMSC. |
 | `src/mcp-server/resources` | Feed, feed continuation, and event resources. |
 | `src/services/feed-snapshots.ts` | Tenant-scoped serialized feed retention with bounded payload and metadata accounting. |
-| `src/services/usgs` | USGS ComCat service — GeoJSON feed fetcher, FDSN query API client, event page URL parser, and the event `include` projections (origin products, phase-data QuakeML, moment tensors, aftershock forecast, PAGER estimates and version history, DYFI `cdi_zip.txt` places, and text products converted to plain text with `htmlparser2`). |
-| `src/services/emsc` | EMSC SeismicPortal service — FDSN event search, count, and by-ID lookup. |
+| `src/services/usgs` | USGS feeds, FDSN queries, event URL parsing and product projections, including PAGER cities and ShakeAlert summaries. |
+| `src/services/emsc` | EMSC FDSN queries, felt-report counts and moment tensors. |
+| `src/services/origin-times.ts` | FDSN text reader for calendar counts on both catalogs. |
 | `src/config` | Server-specific environment variable parsing and validation with Zod. |
 | `tests/` | Unit and integration tests, mirroring the `src/` structure. |
 
