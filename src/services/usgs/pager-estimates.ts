@@ -1,5 +1,5 @@
 /**
- * @fileoverview Projects the preferred `losspager` product's JSON content files — the
+ * @fileoverview Projects the selected `losspager` product's JSON content files — the
  * USGS PAGER loss and exposure estimates — into the `pager` include group.
  * @module services/usgs/pager-estimates
  */
@@ -55,10 +55,13 @@ const RawExposuresSchema = z.object({
   }),
 });
 
-/** The impact statements of `comments.json`; the structure, historical, and secondary comments are ignored. */
+/** Preserve impact wording. The regional comments can be absent or whitespace-only. */
 const RawCommentsSchema = z.object({
   impact1: z.string().nullish(),
   impact2: z.string().nullish(),
+  struct_comment: z.string().trim().nullish(),
+  historical_comment: z.string().trim().nullish(),
+  secondary_comment: z.string().trim().nullish(),
 });
 
 // PAGER's country table assigns its own codes to US seismic regions and unassigned areas.
@@ -140,7 +143,7 @@ export function projectPagerVersions(
 
 /**
  * Parse the PAGER content files into both alerts with every bracket, the impact
- * statements, and every exposure row, all in upstream order. `comments` is the text of
+ * statements, regional context, and every exposure row. `comments` is the text of
  * `json/comments.json` when the product lists it. Throws when a file is not JSON or
  * lacks a field the projection requires.
  */
@@ -162,12 +165,18 @@ export function projectPagerEstimates(
   const impact = [comments?.impact1, comments?.impact2].filter(
     (statement): statement is string => statement != null && statement.trim().length > 0,
   );
+  const context = {
+    ...maybe('building_vulnerability', comments?.struct_comment || undefined),
+    ...maybe('past_earthquake', comments?.historical_comment || undefined),
+    ...maybe('secondary_hazards', comments?.secondary_comment || undefined),
+  };
   return {
     ...maybe('version_updated', meta?.versionUpdated),
     ...maybe('alert_level', meta?.alertLevel),
     fatality: projectAlert(alerts.fatality),
     economic: projectAlert(alerts.economic),
     ...maybe('impact', impact.length > 0 ? impact : undefined),
+    ...maybe('context', Object.keys(context).length > 0 ? context : undefined),
     exposure: {
       mmi: exposure.mmi,
       population: exposure.aggregated_exposure,

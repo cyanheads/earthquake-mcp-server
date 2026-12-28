@@ -5,6 +5,7 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
+import { countSeries, IntervalSchema } from '@/mcp-server/tools/count-series.js';
 import { reportDateChanges, resolveDateBounds } from '@/mcp-server/tools/fdsn-dates.js';
 import { upstreamRejection } from '@/mcp-server/tools/fdsn-error.js';
 import {
@@ -23,6 +24,7 @@ import {
   unlistedValueNotice,
 } from '@/mcp-server/tools/vocabulary-notice.js';
 import { getEmscService } from '@/services/emsc/emsc-service.js';
+import { MAX_ORIGINS } from '@/services/origin-times.js';
 import { CALL_DEADLINE_MS } from '@/services/upstream-call.js';
 import type { EarthquakeQueryParams } from '@/services/usgs/types.js';
 import { getUsgsService, type UsgsService } from '@/services/usgs/usgs-service.js';
@@ -30,11 +32,14 @@ import { getUsgsService, type UsgsService } from '@/services/usgs/usgs-service.j
 export const earthquakeCountEvents = tool('earthquake_count_events', {
   title: 'Count Earthquakes',
   description:
-    'Count matches without event records, or size an earthquake_search_events query. Omitting start_time uses 30 days; pass explicit bounds for historical periods. queryEcho reports applied filters/window; ignoredFilters names unsupported EMSC inputs. Circle and independently optional box edges intersect. Both catalogs include non-tectonic events; event_type="earthquake" excludes them on USGS. exceeds_limit marks the 20,000-event single-request threshold, not a retrieval ceiling: search supports offset paging beyond it. max_allowed is 20,000 for USGS, null for EMSC.',
+    'Count matches, size an earthquake_search_events query or group a trend by UTC day, month or year with interval. Omitting start_time uses 30 days; pass explicit bounds for historical periods. queryEcho reports applied filters/window; ignoredFilters names unsupported EMSC inputs. Circle and independently optional box edges intersect. Both catalogs include non-tectonic events; event_type="earthquake" excludes them on USGS. exceeds_limit marks the 20,000-event single-request threshold, not a retrieval ceiling: search supports offset paging beyond it. max_allowed is 20,000 for USGS, null for EMSC.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
 
   input: z.object({
     ...earthquakeFilterFields,
+    interval: IntervalSchema.optional().describe(
+      'Group by UTC calendar period. The first and last periods cover only the requested window. USGS includes the end instant in the last bucket. EMSC excludes it. An extra request reads up to 20,000 origins. A full response leaves the count alone with a notice.',
+    ),
     min_felt: earthquakeFilterFields.min_felt.describe(
       'Minimum number of DYFI (Did You Feel It?) reports. ' +
         'Use to count events with confirmed public impact. Only available from USGS.',
@@ -56,7 +61,30 @@ export const earthquakeCountEvents = tool('earthquake_count_events', {
   }),
 
   output: z.object({
-    count: z.number().describe('Number of events matching the query.'),
+    count: z
+      .number()
+      .describe('Matches in the entire query window, including any periods beyond this page.'),
+    buckets: z
+      .array(
+        z
+          .object({
+            start: z.string().describe('Start of this calendar period in ISO 8601 UTC.'),
+            count: z
+              .number()
+              .describe('Number of matching origins in this period, including zero.'),
+          })
+          .describe('One UTC calendar period.'),
+      )
+      .optional()
+      .describe(
+        'Up to 366 periods in chronological order, returned only for a complete origin query.',
+      ),
+    nextStart: z
+      .string()
+      .optional()
+      .describe(
+        'First period beyond this page. Use as start_time with the same end_time, interval and filters. The next count covers the remaining window.',
+      ),
     max_allowed: z
       .number()
       .nullable()
@@ -76,12 +104,13 @@ export const earthquakeCountEvents = tool('earthquake_count_events', {
   // Populated via ctx.enrich(...) so it reaches structuredContent and content[].
   enrichment: {
     queryEcho: z
-      .object(queryEchoFields)
+      .object({
+        ...queryEchoFields,
+        interval: IntervalSchema.optional().describe('Requested UTC grouping, applied locally.'),
+      })
       .optional()
       .describe(
-        'Echo of the effective parameters the count covers, including server-resolved defaults. ' +
-          'Read start_time and end_time to know which window the count spans — a filter absent ' +
-          'here was not sent upstream.',
+        'Effective filters, time bounds and any requested grouping. A filter absent here was not sent upstream. With interval, an omitted end_time is pinned to the call time.',
       ),
     ignoredFilters: z
       .array(z.string().describe('Name of an input filter that was not applied.'))
@@ -95,7 +124,7 @@ export const earthquakeCountEvents = tool('earthquake_count_events', {
       .string()
       .optional()
       .describe(
-        'Reports rolled timestamps and USGS fractional-second truncation. On a count of zero, names supplied event_type, magnitude_type, or product_type values USGS does not list, with likely matches, or for EMSC suggests "mw" for "mww" or a lowercase magnitude_type spelling. On a nonzero USGS count, names any unlisted members of a comma-separated event_type. Absent when none applies.',
+        'Reports unavailable buckets, rolled timestamps and USGS fractional-second truncation. On a count of zero, names supplied event_type, magnitude_type, or product_type values USGS does not list, with likely matches, or for EMSC suggests "mw" for "mww" or a lowercase magnitude_type spelling. On a nonzero USGS count, names any unlisted members of a comma-separated event_type. Absent when none applies.',
       ),
   },
 
@@ -174,7 +203,14 @@ export const earthquakeCountEvents = tool('earthquake_count_events', {
   ],
 
   async handler(input, ctx) {
-    const dates = resolveDateBounds(input, input.source);
+    // Pin the window across the count and text requests, including a continuation's end.
+    let end_time = input.end_time;
+    if (input.interval && end_time === undefined) {
+      const now = new Date();
+      if (input.source === 'usgs') now.setUTCMilliseconds(0);
+      end_time = now.toISOString();
+    }
+    const dates = resolveDateBounds({ ...input, end_time }, input.source);
     if (dates.invalidDate)
       throw ctx.fail('invalid_date', dates.invalidDate, { ...ctx.recoveryFor('invalid_date') });
     const rangeError = invertedRange(input, dates);
@@ -233,12 +269,10 @@ export const earthquakeCountEvents = tool('earthquake_count_events', {
     // The call's budget, armed before the count's own: the vocabulary lookup gets what remains.
     const deadline = Date.now() + CALL_DEADLINE_MS;
 
+    const service = input.source === 'emsc' ? getEmscService() : getUsgsService();
     let result: Awaited<ReturnType<UsgsService['countEvents']>>;
     try {
-      result =
-        input.source === 'emsc'
-          ? await getEmscService().countEvents(params, ctx)
-          : await getUsgsService().countEvents(params, ctx);
+      result = await service.countEvents(params, ctx);
     } catch (err) {
       if (err instanceof McpError && err.code === JsonRpcErrorCode.ServiceUnavailable) {
         throw ctx.fail(
@@ -291,10 +325,26 @@ export const earthquakeCountEvents = tool('earthquake_count_events', {
       throw err;
     }
 
+    const series =
+      input.interval && dates.endTime !== undefined
+        ? await countSeries(
+            result.count,
+            input.interval,
+            input.source,
+            dates.startTime,
+            dates.endTime,
+            () => service.originTimes(params, ctx, deadline),
+            ctx,
+          )
+        : undefined;
+    const { count = result.count, notice: seriesNotice, ...page } = series ?? {};
+    const exceedsLimit = series?.buckets
+      ? count > (result.maxAllowed ?? MAX_ORIGINS)
+      : result.exceedsLimit;
     ctx.log.info('Count completed', {
       source: input.source,
-      count: result.count,
-      exceeds_limit: result.exceedsLimit,
+      count,
+      exceeds_limit: exceedsLimit,
     });
 
     // Echo the effective upstream parameters — the shared echo drops the USGS-only
@@ -303,6 +353,7 @@ export const earthquakeCountEvents = tool('earthquake_count_events', {
       queryEcho: {
         ...filterQueryEcho(params, input.source),
         source: input.source,
+        ...(input.interval ? { interval: input.interval } : {}),
       },
     });
 
@@ -312,21 +363,22 @@ export const earthquakeCountEvents = tool('earthquake_count_events', {
     if (ignoredFilters.length > 0) ctx.enrich({ ignoredFilters });
 
     const vocabularyNotice =
-      result.count === 0
+      count === 0
         ? input.source === 'usgs'
           ? await unlistedValueNotice(params, ctx, deadline)
           : emscMagnitudeCaseNotice(params.magnitudeType)
         : input.source === 'usgs'
           ? await unlistedEventTypeListNotice(params.eventType, ctx, deadline)
           : undefined;
-    const notice = [...dateNotices, vocabularyNotice].filter(Boolean).join(' ');
+    const notice = [...dateNotices, vocabularyNotice, seriesNotice].filter(Boolean).join(' ');
     if (notice) ctx.enrich.notice(notice);
 
     return {
-      count: result.count,
+      count,
+      ...page,
       max_allowed: result.maxAllowed,
       source: input.source,
-      exceeds_limit: result.exceedsLimit,
+      exceeds_limit: exceedsLimit,
     };
   },
 
@@ -337,6 +389,15 @@ export const earthquakeCountEvents = tool('earthquake_count_events', {
       `**Max allowed:** ${result.max_allowed ?? 'Not reported by EMSC'}`,
       `**Exceeds limit:** ${result.exceeds_limit ? 'Yes — above the single-request threshold. Use search offset paging or narrower filters.' : 'No'}`,
     ];
+    if (result.buckets) {
+      lines.push('', '| Period start (UTC) | Count |', '|---|---:|');
+      for (const bucket of result.buckets) lines.push(`| ${bucket.start} | ${bucket.count} |`);
+    }
+    if (result.nextStart)
+      lines.push(
+        '',
+        `**Next start:** ${result.nextStart} — the count includes later periods. Continue with this start_time and the same end_time, interval and filters.`,
+      );
     return [{ type: 'text', text: lines.join('\n') }];
   },
 });

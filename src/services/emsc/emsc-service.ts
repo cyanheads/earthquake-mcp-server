@@ -5,9 +5,10 @@
 
 import type { Context } from '@cyanheads/mcp-ts-core';
 import type { AppConfig } from '@cyanheads/mcp-ts-core/config';
-import { notFound, serviceUnavailable } from '@cyanheads/mcp-ts-core/errors';
+import { McpError, notFound, serviceUnavailable } from '@cyanheads/mcp-ts-core/errors';
 import type { StorageService } from '@cyanheads/mcp-ts-core/storage';
 import { fetchWithTimeout, withRetry } from '@cyanheads/mcp-ts-core/utils';
+import { fetchOriginTimes, MAX_ORIGINS } from '../origin-times.js';
 import {
   CALL_DEADLINE_MS,
   HTML_BODY,
@@ -21,6 +22,7 @@ import {
   readResponseText,
   withTimeoutExpansion,
 } from '../upstream-call.js';
+import { normalizeIncludeGroups } from '../usgs/event-includes.js';
 import type {
   EarthquakeEvent,
   EarthquakeEventCertainty,
@@ -28,7 +30,17 @@ import type {
   EmscCountResponse,
   EmscFeature,
   EmscFeatureCollection,
+  EventIncludeGroup,
+  EventIncludes,
+  UnavailableInclude,
 } from '../usgs/types.js';
+import { readFeltReports, readMomentTensors } from './emsc-products.js';
+
+/** A percent-encoded list of 400 unids fits SeismicPortal's URL limit. */
+const REPORT_BATCH_SIZE = 400;
+
+/** Only a failed lookup sets the flag. Unlisted events leave it absent. */
+export type FeltReportStatus = { feltReportsUnavailable?: true };
 
 /** 1 degree of latitude ≈ 111.2 km. */
 const KM_PER_DEGREE = 111.2;
@@ -233,12 +245,14 @@ export class EmscService {
   async searchEvents(
     params: EarthquakeQueryParams,
     ctx: Context,
-  ): Promise<{
-    events: EarthquakeEvent[];
-    count: number;
-    totalCount?: number;
-    countUnavailable?: true;
-  }> {
+  ): Promise<
+    FeltReportStatus & {
+      events: EarthquakeEvent[];
+      count: number;
+      totalCount?: number;
+      countUnavailable?: true;
+    }
+  > {
     const query = this.buildFdsnQuery(params);
     const url = `${this.baseUrl}/fdsnws/event/1/query?format=json&${query}`;
     const reqCtx = makeReqCtx('EmscService.searchEvents', ctx);
@@ -283,12 +297,25 @@ export class EmscService {
       },
     );
 
+    const [total, reports] = await Promise.all([
+      this.pageTotal(result.count, params, ctx, deadline),
+      this.attachFeltReports(result.events.slice(0, params.limit), ctx, deadline),
+    ]);
+    return { ...result, ...total, ...reports };
+  }
+
+  private async pageTotal(
+    count: number,
+    params: EarthquakeQueryParams,
+    ctx: Context,
+    deadline: number,
+  ): Promise<{ totalCount?: number; countUnavailable?: true }> {
     // Infer short-page totals. Empty later pages cannot establish the total;
     // full pages use the count endpoint without making count failure fatal.
     const requestedLimit = params.limit ?? 100;
-    if (result.count < requestedLimit && (result.count > 0 || (params.offset ?? 1) === 1))
-      return { ...result, totalCount: (params.offset ?? 1) - 1 + result.count };
-    if (result.count > 0 && result.count === requestedLimit) {
+    if (count < requestedLimit && (count > 0 || (params.offset ?? 1) === 1))
+      return { totalCount: (params.offset ?? 1) - 1 + count };
+    if (count > 0 && count === requestedLimit) {
       // The total is a property of the filter set, not of the page — offset,
       // limit, and orderBy are stripped so every page reports the same total.
       const { limit: _limit, offset: _offset, orderBy: _orderBy, ...countParams } = params;
@@ -298,7 +325,7 @@ export class EmscService {
           ctx,
           Math.max(1, deadline - Date.now()),
         );
-        return { ...result, totalCount };
+        return { totalCount };
       } catch (err) {
         if (isCancellation(err, ctx)) throw err;
         ctx.log.warning('Count sub-call for totalCount failed — returning results without it', {
@@ -306,21 +333,26 @@ export class EmscService {
         });
         // A bare absent totalCount reads identically to "no count was needed",
         // so the failure is reported rather than inferred from the gap.
-        return { ...result, countUnavailable: true };
+        return { countUnavailable: true };
       }
     }
-    return result;
+    return {};
   }
 
   /**
    * Fetch one event by EMSC unid. SeismicPortal answers with a bare `Feature` (no
    * collection wrapper) carrying the same properties as a search result, so the
-   * event is normalized exactly as search normalizes it. EMSC publishes no analysis
-   * products, so there is no `detail`. An unknown unid is a 204 with an empty body,
+   * event is normalized exactly as search normalizes it. Only a verified match
+   * triggers secondary requests. An unknown unid is a 204 with an empty body,
    * mapped to NotFound; `nodata=404` is never sent, because its 404 body echoes an
    * internal host. One 50-second deadline covers every attempt and backoff.
    */
-  async getEvent(unid: string, ctx: Context): Promise<{ event: EarthquakeEvent }> {
+  async getEvent(
+    unid: string,
+    ctx: Context,
+    include: readonly EventIncludeGroup[] = [],
+  ): Promise<{ event: EarthquakeEvent } & EventIncludes & FeltReportStatus> {
+    const deadline = Date.now() + CALL_DEADLINE_MS;
     const url = `${this.baseUrl}/fdsnws/event/1/query?eventid=${encodeURIComponent(unid)}&format=json`;
     const reqCtx = makeReqCtx('EmscService.getEvent', ctx);
 
@@ -365,7 +397,127 @@ export class EmscService {
       },
     );
 
-    return { event: normalizeEmscFeature(feature) };
+    const event = normalizeEmscFeature(feature);
+    const [reports, groups] = await Promise.all([
+      this.attachFeltReports(event, ctx, deadline),
+      this.eventIncludes(unid, normalizeIncludeGroups(include), ctx, deadline),
+    ]);
+    return { event, ...reports, ...groups };
+  }
+
+  private async eventIncludes(
+    unid: string,
+    groups: readonly EventIncludeGroup[],
+    ctx: Context,
+    deadline: number,
+  ): Promise<EventIncludes> {
+    const includes: EventIncludes = {};
+    const missing: UnavailableInclude[] = [];
+    for (const group of groups) {
+      if (group === 'moment_tensors') {
+        const tensors = await this.readSupplement(
+          'mtws',
+          new URLSearchParams({ format: 'json', eventid: unid }),
+          ctx,
+          deadline,
+          (text) => readMomentTensors(text, unid),
+        );
+        if (tensors?.length) includes.moment_tensors = tensors;
+        else
+          missing.push({ group, reason: tensors === undefined ? 'fetch_failed' : 'not_published' });
+      } else {
+        // These three are available separately in QuakeML. No XML lookup was attempted.
+        const inXml = group === 'origins' || group === 'magnitudes' || group === 'arrivals';
+        missing.push({ group, reason: inXml ? 'not_read_from_source' : 'not_published' });
+      }
+    }
+    if (missing.length) includes.unavailable_includes = missing;
+    return includes;
+  }
+
+  /** Join only validated unids. A 1,000-event page makes at most three independent requests. */
+  private async attachFeltReports(
+    input: EarthquakeEvent | EarthquakeEvent[],
+    ctx: Context,
+    deadline: number,
+  ): Promise<FeltReportStatus> {
+    const events = Array.isArray(input) ? input : [input];
+    const ids = new Set<string>();
+    let unavailable = false;
+    for (const { id } of events) {
+      if (isEmscEventId(id)) ids.add(id);
+      else unavailable = true;
+    }
+    const list = [...ids];
+    // Automatic enrichment gets one timeout across all batches, retries and backoff.
+    const reportDeadline = Math.min(deadline, Date.now() + this.timeoutMs);
+    const batches = [];
+    for (let i = 0; i < list.length; i += REPORT_BATCH_SIZE) {
+      const chunk = list.slice(i, i + REPORT_BATCH_SIZE);
+      const query = Array.isArray(input)
+        ? new URLSearchParams({ unids: `[${chunk.join(',')}]` })
+        : new URLSearchParams({ eventid: input.id });
+      batches.push(
+        this.readSupplement('testimonies-ws', query, ctx, reportDeadline, (text, status) =>
+          readFeltReports(text, status, new Set(chunk)),
+        ),
+      );
+    }
+    for (const counts of await Promise.all(batches)) {
+      if (!counts) {
+        unavailable = true;
+        continue;
+      }
+      for (const event of events) {
+        const count = counts.get(event.id);
+        if (count !== undefined) event.emsc_felt_reports = count;
+      }
+    }
+    return unavailable ? { feltReportsUnavailable: true } : {};
+  }
+
+  /** An optional request may fail independently. Only the caller can cancel the entire lookup. */
+  private async readSupplement<T>(
+    service: 'mtws' | 'testimonies-ws',
+    query: URLSearchParams,
+    ctx: Context,
+    deadline: number,
+    read: (text: string, status: number) => T,
+  ): Promise<T | undefined> {
+    const operation = `EmscService.${service}`;
+    const reqCtx = makeReqCtx(operation, ctx);
+    const deadlineMs = deadline - Date.now();
+    ctx.signal?.throwIfAborted();
+    if (deadlineMs <= 0) return;
+    try {
+      return await withRetry(
+        async ({ signal, remainingMs }) => {
+          const response = await fetchWithTimeout(
+            `${this.baseUrl}/${service}/api/search?${query}`,
+            Math.min(this.timeoutMs, remainingMs),
+            reqCtx,
+            { signal, headers: { Accept: 'application/json' } },
+          );
+          const text = await readResponseText(response, 'EMSC');
+          if (response.status !== 200 && !(response.status === 204 && service === 'testimonies-ws'))
+            throw malformedResponse('EMSC');
+          if (HTML_BODY.test(text)) throw serviceUnavailable('EMSC returned HTML instead of JSON.');
+          return read(text, response.status);
+        },
+        {
+          operation,
+          context: reqCtx,
+          signal: ctx.signal,
+          deadlineMs,
+          baseDelayMs: 1000,
+          isTransient: isTransientUpstream,
+        },
+      );
+    } catch (err) {
+      if (isCancellation(err, ctx) || !(err instanceof McpError)) throw err;
+      ctx.log.warning('EMSC supplementary data unavailable', { service, code: err.code });
+      return;
+    }
   }
 
   /**
@@ -400,11 +552,10 @@ export class EmscService {
         }
 
         const data = parseJsonBody(text, 'EMSC', isCountResponse);
-        const EMSC_LIMIT = 20000;
         return {
           count: data.count,
           maxAllowed: null, // EMSC count endpoint does not return maxAllowed
-          exceedsLimit: data.count > EMSC_LIMIT,
+          exceedsLimit: data.count > MAX_ORIGINS,
         };
       }),
       {
@@ -416,6 +567,12 @@ export class EmscService {
         signal: ctx.signal,
       },
     );
+  }
+
+  /** Read the same filter set as countEvents under the remaining call deadline. */
+  originTimes(params: EarthquakeQueryParams, ctx: Context, deadline: number) {
+    const url = `${this.baseUrl}/fdsnws/event/1/query?${this.buildFdsnQuery(params)}`;
+    return fetchOriginTimes('EMSC', url, ctx, this.timeoutMs, deadline - Date.now());
   }
 
   /** Build FDSN query string from params, converting km radius to degrees for EMSC. */

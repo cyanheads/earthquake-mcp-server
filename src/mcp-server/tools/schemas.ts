@@ -5,7 +5,15 @@
 
 import { z } from '@cyanheads/mcp-ts-core';
 import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils';
-import { EVENT_INCLUDE_GROUPS } from '@/services/usgs/types.js';
+import { EVENT_INCLUDE_GROUPS, SLIP_CUTOFF_UTC } from '@/services/usgs/types.js';
+
+/** Present only when one or more EMSC felt-report lookups failed. */
+export const FeltReportsUnavailableSchema = z
+  .boolean()
+  .optional()
+  .describe(
+    'True when EMSC felt-report counts could not be retrieved for some or all events. Retry for missing counts.',
+  );
 
 /** Zod schema for a normalized earthquake event returned by feeds and search results. */
 export const EarthquakeEventSchema = z.object({
@@ -44,6 +52,14 @@ export const EarthquakeEventSchema = z.object({
     .array(z.string())
     .optional()
     .describe('USGS product names in source order, if published.'),
+  emsc_felt_reports: z
+    .number()
+    .int()
+    .nonnegative()
+    .optional()
+    .describe(
+      'Felt reports submitted to EMSC-CSEM. Absent for USGS, unlisted events or failed lookups. Neither zero nor absence rules out shaking.',
+    ),
   felt: z
     .number()
     .nullable()
@@ -68,7 +84,7 @@ export const EarthquakeEventSchema = z.object({
     .number()
     .nullable()
     .describe(
-      'USGS tsunami flag: 1 for large oceanic events, 0 otherwise; null if unpublished (EMSC). Not a warning or evidence of a tsunami; check NOAA tsunami.gov for alerts.',
+      'USGS tsunami flag: 1 for large oceanic events, 0 otherwise, null if unpublished (EMSC). The flag alone establishes neither a warning nor a tsunami. See earthquake_get_event detail.links for historical bulletins and NOAA tsunami.gov for current alerts.',
     ),
   significance: z
     .number()
@@ -191,6 +207,26 @@ const FiniteFaultSegmentSchema = z
 /** Fields every finite-fault model carries, the first one and each in `other_models`. */
 const finiteFaultModelFields = {
   version_updated: ProductVersionUpdatedSchema,
+  max_slip_m: z
+    .number()
+    .optional()
+    .describe(
+      `Peak displacement on one modeled patch in metres. Only shown for products updated from ${SLIP_CUTOFF_UTC} onward because older values can disagree with the model file.`,
+    ),
+  top_depth_km: z
+    .number()
+    .optional()
+    .describe(
+      'Depth to the top of the model grid (Htop) in km. This does not establish how close rupture came to the surface.',
+    ),
+  magnitude: z
+    .number()
+    .optional()
+    .describe(
+      "Magnitude derived from this model, which can differ from the event's preferred magnitude.",
+    ),
+  magnitude_type: z.string().optional().describe('Magnitude scale of this model, e.g. Mw.'),
+  review_status: z.string().optional().describe('Review state of this model.'),
   plane_length_km: z
     .number()
     .optional()
@@ -231,6 +267,8 @@ export const EventTextSchema = z.object({
 });
 
 type EventTextOutput = z.infer<typeof EventTextSchema>;
+
+const ImpactStatementSchema = EventTextSchema.pick({ text: true, version_updated: true });
 
 /**
  * Curated projection of the analysis products USGS attaches to a single-event
@@ -431,11 +469,62 @@ export const EarthquakeDetailSchema = z.object({
     .describe(
       "USGS's notices about the event, in USGS order: what it was (explosion, landslide, sonic boom), a location or magnitude caveat, or a related event.",
     ),
-  observed_impact: z
-    .object({ text: EventTextField, version_updated: ProductVersionUpdatedSchema })
+  observed_impact: ImpactStatementSchema.extend({
+    other_statements: z
+      .array(ImpactStatementSchema.describe('One further reported impact.'))
+      .optional()
+      .describe(
+        'Further distinct inline statements in USGS order. Reports may disagree. Compare their update times before quoting figures.',
+      ),
+  })
     .optional()
     .describe(
-      "Reported casualties and damage as USGS summarizes them, separate from PAGER's estimates.",
+      "First nonblank USGS impact statement and any other distinct reports, separate from PAGER's estimates.",
+    ),
+  sequence: z
+    .object({
+      type: z.string().optional().describe('Published sequence type.'),
+      start: z
+        .string()
+        .optional()
+        .describe('USGS sequence window start, ISO 8601 UTC. Can precede the mainshock.'),
+      end: z
+        .string()
+        .optional()
+        .describe(
+          'USGS sequence window end, ISO 8601 UTC. Can precede the product update or extend into the future.',
+        ),
+      region: z
+        .object({
+          latitude: z.number().describe('Circle center latitude in decimal degrees.'),
+          longitude: z.number().describe('Circle center longitude in decimal degrees.'),
+          radius_km: z.number().describe('Sequence search radius in kilometres.'),
+        })
+        .optional()
+        .describe(
+          'USGS catalog search circle for earthquake_count_events and earthquake_search_events. It describes neither rupture extent nor felt area.',
+        ),
+      review_status: z.string().optional().describe('Review state of the sequence product.'),
+      version_updated: ProductVersionUpdatedSchema,
+    })
+    .optional()
+    .describe(
+      'USGS event sequence. Use each aftershock forecast’s own region and window for forecast comparisons.',
+    ),
+  links: z
+    .array(
+      z
+        .object({
+          text: z.string().describe('Published link label.'),
+          url: z.string().describe('HTTP or HTTPS destination attached to the event.'),
+          source: z.string().optional().describe('Network that contributed the link.'),
+          version_updated: ProductVersionUpdatedSchema,
+        })
+        .describe('One USGS event link with its product metadata.'),
+    )
+    .optional()
+    .describe(
+      'USGS impact links followed by general links, including historical tsunami bulletins. The product update can differ from the bulletin issue time. Check tsunami.gov for current alerts.',
     ),
 });
 
@@ -496,7 +585,15 @@ function formatFiniteFaultModel(model: FiniteFaultModelOutput): string {
       return `Segment ${index + 1}: ${values.length > 0 ? values.join(', ') : 'angles and dimensions unknown'}`;
     }),
   ];
-  if (model.version_updated) parts.push(`Updated: ${literalText(model.version_updated)}`);
+  const metadata = segments([
+    ['Peak slip', model.max_slip_m, ' m'],
+    ['Model top depth', model.top_depth_km, ' km'],
+    ['Model magnitude', model.magnitude],
+    ['Magnitude type', model.magnitude_type],
+    ['Review status', model.review_status],
+    ['Updated', model.version_updated],
+  ]);
+  if (metadata) parts.push(metadata);
   if (model.model_url) parts.push(`Model: ${link(model.model_url)}`);
   return parts.join(' | ');
 }
@@ -663,10 +760,38 @@ export function formatEventDetail(detail: EarthquakeDetailOutput | undefined): s
     }
   }
 
+  const sequence = detail.sequence;
+  if (sequence) {
+    const meta = segments([
+      ['Type', sequence.type],
+      ['Start', sequence.start],
+      ['End', sequence.end],
+      ['Latitude', sequence.region?.latitude, '°'],
+      ['Longitude', sequence.region?.longitude, '°'],
+      ['Radius', sequence.region?.radius_km, ' km'],
+      ['Review status', sequence.review_status],
+      ['Updated', sequence.version_updated],
+    ]);
+    lines.push(`**USGS sequence:** ${meta}`);
+  }
+  if (detail.links) {
+    lines.push('', '**USGS event links**', '');
+    for (const entry of detail.links) {
+      const meta = segments([
+        ['Source', entry.source],
+        ['Updated', entry.version_updated],
+      ]);
+      lines.push(`- ${markdownLink(entry.text, entry.url)}${meta ? ` (${meta})` : ''}`);
+    }
+    lines.push('');
+  }
   if (detail.notices) lines.push(...formatTexts('USGS notice', detail.notices));
   if (detail.observed_impact) {
     lines.push(
-      ...formatTexts('Observed impact (reported, not PAGER estimates)', [detail.observed_impact]),
+      ...formatTexts('Observed impact (reported, not PAGER estimates)', [
+        detail.observed_impact,
+        ...(detail.observed_impact.other_statements ?? []),
+      ]),
     );
   }
 
@@ -748,6 +873,8 @@ export function formatEvent(event: EarthquakeEventOutput): string[] {
   // as a single line rather than four.
   const impactParts: string[] = [];
   const notReported: string[] = [];
+  if (event.emsc_felt_reports !== undefined)
+    impactParts.push(`EMSC-CSEM felt reports: ${event.emsc_felt_reports}`);
   if (event.felt !== null) impactParts.push(`DYFI reports: ${event.felt}`);
   else notReported.push('DYFI felt reports');
   if (event.mmi !== null) impactParts.push(`ShakeMap MMI on land: ${event.mmi}`);
@@ -828,7 +955,7 @@ export const EventMagnitudeSchema = z
 /** One contributed moment-tensor solution. */
 export const EventMomentTensorSchema = z
   .object({
-    source: z.string().optional().describe('Network that filed this moment-tensor product.'),
+    source: z.string().optional().describe('Filing network on USGS or source catalog on EMSC.'),
     solution_source: z
       .string()
       .optional()
@@ -841,7 +968,9 @@ export const EventMomentTensorSchema = z
       .describe('Product code. One solution can be filed under two codes; both rows are kept.'),
     is_preferred: z
       .boolean()
-      .describe('True for the preferred tensor, listed first: the one detail.moment_tensor reads.'),
+      .describe(
+        'True for a tensor marked preferred. On USGS the preferred product supplies detail.moment_tensor.',
+      ),
     magnitude: z.number().optional().describe('Magnitude derived from this tensor.'),
     magnitude_type: z
       .string()
@@ -853,7 +982,7 @@ export const EventMomentTensorSchema = z
       .number()
       .optional()
       .describe(
-        'Double-couple share as published. Usually a 0–1 fraction. Read values above 1 as percentages.',
+        'EMSC reports a percentage converted here to a 0–1 fraction. USGS values are as published, usually a 0–1 fraction. Read values above 1 as percentages.',
       ),
     nodal_plane_1: NodalPlaneSchema.optional().describe(
       'First nodal plane, if strike, dip, and rake are all published; either plane may be the fault.',
@@ -1019,6 +1148,17 @@ export const PagerEstimatesSchema = z.object({
     .array(z.string())
     .optional()
     .describe('PAGER impact statements in source order, if published.'),
+  context: z
+    .object({
+      building_vulnerability: z.string().optional().describe('Regional building vulnerability.'),
+      past_earthquake: z
+        .string()
+        .optional()
+        .describe('Historical earthquake and exposure context.'),
+      secondary_hazards: z.string().optional().describe('Secondary hazards in past earthquakes.'),
+    })
+    .optional()
+    .describe('PAGER regional background, separate from observed impact for this event.'),
   exposure: z
     .object({
       mmi: z.array(z.number()).describe('Column Modified Mercalli intensities, in source order.'),
@@ -1091,14 +1231,76 @@ export const DyfiPlacesSchema = z.object({
   places: z.array(DyfiPlaceSchema).describe('Every place row, sorted by CDI descending.'),
 });
 
+/** Model estimates for every city in PAGER's all_cities list. */
+export const CityShakingSchema = z.object({
+  version_updated: z
+    .string()
+    .optional()
+    .describe('Preferred PAGER publication time, ISO 8601 UTC.'),
+  city_count: z.number().describe('Number of rows, including cities with unknown populations.'),
+  cities: z
+    .array(
+      z
+        .object({
+          name: z.string().describe('City name as published.'),
+          country_code: z.string().optional().describe('Published country code.'),
+          latitude: z.number().describe('Latitude in decimal degrees.'),
+          longitude: z.number().describe('Longitude in decimal degrees.'),
+          population: z
+            .number()
+            .optional()
+            .describe('City population, omitted for unknown counts.'),
+          mmi: z.number().describe('Modeled Modified Mercalli intensity at the city.'),
+          is_capital: z.boolean().describe('Whether PAGER flags a regional or national capital.'),
+        })
+        .describe('One PAGER city.'),
+    )
+    .describe('All cities by decreasing MMI, ties in source order.'),
+});
+
+/** Published ShakeAlert product metadata and any available post-event estimates. */
+export const ShakeAlertSchema = z.object({
+  status: z.string().optional().describe('ShakeAlert product status, such as CONFIRMED or MISSED.'),
+  review_status: z.string().optional().describe('Product review status.'),
+  version_updated: z.string().optional().describe('Product publication time, ISO 8601 UTC.'),
+  announcement: z.string().optional().describe('USGS message announcement and caveats.'),
+  phone_alerts: z
+    .string()
+    .optional()
+    .describe('Wireless Emergency Alerts (WEA) distribution report.'),
+  initial_alert: z
+    .object({
+      seconds_after_origin: z.number().describe('Seconds from origin to the first alert.'),
+      magnitude: z.number().describe('Magnitude estimated at the first alert.'),
+      num_stations: z.number().optional().describe('Stations used at the first alert.'),
+    })
+    .optional()
+    .describe('Initial ShakeAlert estimates before subsequent updates.'),
+  cities: z
+    .array(
+      z
+        .object({
+          name: z.string().describe('City name.'),
+          distance_km: z.number().describe('Reported distance in km.'),
+          warning_time_s: z
+            .number()
+            .describe('Estimated warning time in seconds. Zero means no lead time.'),
+          mmi: z.number().describe('Modified Mercalli intensity from the summary.'),
+        })
+        .describe('One city from the ShakeAlert summary.'),
+    )
+    .optional()
+    .describe('USGS-selected cities in source order.'),
+});
+
 /** A requested include group the response does not carry. */
 export const UnavailableIncludeSchema = z
   .object({
     group: z.enum(EVENT_INCLUDE_GROUPS).describe('The requested group.'),
     reason: z
-      .enum(['not_published', 'fetch_failed'])
+      .enum(['not_published', 'fetch_failed', 'not_read_from_source'])
       .describe(
-        'not_published: required data is unpublished. fetch_failed: published data could not be retrieved or parsed.',
+        'not_published means required data is unpublished. fetch_failed means retrieval or parsing failed. not_read_from_source means this server does not read the group from this catalog.',
       ),
   })
   .describe('One requested group that was not returned.');
@@ -1119,12 +1321,14 @@ interface EventIncludesOutput {
   aftershock_forecast?: AftershockForecastOutput | undefined;
   aftershock_forecasts?: AftershockForecastRevisionOutput[] | undefined;
   arrivals?: EventArrival[] | undefined;
+  city_shaking?: z.infer<typeof CityShakingSchema> | undefined;
   dyfi_places?: DyfiPlacesOutput | undefined;
   magnitudes?: EventMagnitude[] | undefined;
   moment_tensors?: EventMomentTensor[] | undefined;
   origins?: EventOrigin[] | undefined;
   pager?: PagerEstimatesOutput | undefined;
   pager_versions?: PagerVersionSummaryOutput[] | undefined;
+  shake_alert?: z.infer<typeof ShakeAlertSchema> | undefined;
   summary?: EventTextOutput[] | undefined;
   unavailable_includes?: UnavailableInclude[] | undefined;
 }
@@ -1253,6 +1457,7 @@ const UNAVAILABLE_TEXT: Record<UnavailableInclude['reason'], string> = {
   not_published:
     'no product for this group is published for this event, or its product lacks the files this group reads',
   fetch_failed: 'the product exists but could not be fetched or parsed',
+  not_read_from_source: 'this server does not read this group from the event’s catalog',
 };
 
 function formatAftershockForecast(forecast: AftershockForecastOutput): string[] {
@@ -1402,6 +1607,15 @@ export function formatEventIncludes(result: EventIncludesOutput): string[] {
         }),
       );
       if (countries.length === 0) lines.push('', '_PAGER lists no country rows._');
+      if (pager.context) {
+        lines.push('', '**PAGER regional context**', '');
+        const { building_vulnerability, past_earthquake, secondary_hazards } = pager.context;
+        if (building_vulnerability)
+          lines.push(`- Building vulnerability: ${literalFilterText(building_vulnerability)}`);
+        if (past_earthquake) lines.push(`- Past earthquake: ${literalFilterText(past_earthquake)}`);
+        if (secondary_hazards)
+          lines.push(`- Secondary hazards: ${literalFilterText(secondary_hazards)}`);
+      }
     }
   }
 
@@ -1468,13 +1682,83 @@ export function formatEventIncludes(result: EventIncludesOutput): string[] {
     );
   }
 
+  const shaking = result.city_shaking;
+  if (shaking) {
+    lines.push('', `### PAGER modeled shaking by city (${shaking.city_count}, highest MMI first)`);
+    if (shaking.version_updated)
+      lines.push(`PAGER updated: ${literalText(shaking.version_updated)}`);
+    if (shaking.cities.length === 0) lines.push('_PAGER lists no cities._');
+    else if (shaking.cities.some((row) => needsJson(row.name) || needsJson(row.country_code))) {
+      lines.push(...jsonBlock(shaking.cities));
+    } else {
+      lines.push(
+        '',
+        '| City | Country code | MMI | Latitude | Longitude | Population | Capital |',
+        '|---|---|---|---|---|---|---|',
+      );
+      for (const row of shaking.cities) {
+        lines.push(
+          `| ${[literalFilterText(row.name), row.country_code === undefined ? '' : literalFilterText(row.country_code), row.mmi, row.latitude, row.longitude, row.population, row.is_capital].join(' | ')} |`,
+        );
+      }
+    }
+  }
+
+  const alert = result.shake_alert;
+  if (alert) {
+    lines.push('', '### ShakeAlert post-event summary');
+    const meta = segments([
+      ['Status', alert.status],
+      ['Review status', alert.review_status],
+      ['Updated', alert.version_updated],
+    ]);
+    if (meta) lines.push(meta);
+    if (alert.announcement)
+      lines.push('', `Announcement: ${literalFilterText(alert.announcement)}`);
+    if (alert.phone_alerts)
+      lines.push('', `Wireless Emergency Alerts (WEA): ${literalFilterText(alert.phone_alerts)}`);
+    if (alert.initial_alert) {
+      lines.push(
+        '',
+        segments([
+          ['Initial alert', alert.initial_alert.seconds_after_origin, ' s after origin'],
+          ['Magnitude', alert.initial_alert.magnitude],
+          ['Stations', alert.initial_alert.num_stations],
+        ]),
+      );
+    }
+    if (alert.cities) {
+      lines.push('', 'USGS estimates for selected cities. Individual delivery times are unknown.');
+      if (alert.cities.length === 0) lines.push('_No cities listed._');
+      else if (alert.cities.some((row) => needsJson(row.name)))
+        lines.push(...jsonBlock(alert.cities));
+      else {
+        lines.push(
+          '',
+          '| City | Distance (km) | Estimated warning (s) | MMI |',
+          '|---|---|---|---|',
+        );
+        for (const row of alert.cities) {
+          lines.push(
+            `| ${literalFilterText(row.name)} | ${row.distance_km} | ${row.warning_time_s} | ${row.mmi} |`,
+          );
+        }
+      }
+    }
+  }
+
   if (result.unavailable_includes) {
     lines.push(
       '',
       '### Unavailable includes',
-      ...result.unavailable_includes.map(
-        ({ group, reason }) => `- ${group}: ${reason} — ${UNAVAILABLE_TEXT[reason]}`,
-      ),
+      ...result.unavailable_includes.map(({ group, reason }) => {
+        // A failed EMSC catalog query cannot establish whether it has a solution.
+        const explanation =
+          group === 'moment_tensors' && reason === 'fetch_failed'
+            ? 'the tensor lookup failed, so availability is unknown'
+            : UNAVAILABLE_TEXT[reason];
+        return `- ${group}: ${reason} — ${explanation}`;
+      }),
     );
   }
 

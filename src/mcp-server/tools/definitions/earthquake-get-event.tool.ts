@@ -9,6 +9,7 @@ import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 import {
   AftershockForecastSchema,
   AftershockForecastsSchema,
+  CityShakingSchema,
   DyfiPlacesSchema,
   EarthquakeDetailSchema,
   EarthquakeEventSchema,
@@ -17,16 +18,21 @@ import {
   EventMomentTensorSchema,
   EventOriginSchema,
   EventTextSchema,
+  FeltReportsUnavailableSchema,
   formatEvent,
   formatEventDetail,
   formatEventIncludes,
   PagerEstimatesSchema,
   PagerVersionsSchema,
+  ShakeAlertSchema,
   UnavailableIncludeSchema,
 } from '@/mcp-server/tools/schemas.js';
-import { getEmscService, isEmscEventId } from '@/services/emsc/emsc-service.js';
+import {
+  type FeltReportStatus,
+  getEmscService,
+  isEmscEventId,
+} from '@/services/emsc/emsc-service.js';
 import { parseEventId } from '@/services/usgs/event-id.js';
-import { normalizeIncludeGroups, unpublishedIncludes } from '@/services/usgs/event-includes.js';
 import {
   EVENT_INCLUDE_GROUPS,
   type ForecastVersion,
@@ -37,7 +43,7 @@ import { getUsgsService, type UsgsService } from '@/services/usgs/usgs-service.j
 export const earthquakeGetEvent = tool('earthquake_get_event', {
   title: 'Get Earthquake Event Detail',
   description:
-    'Get one event by USGS ID, USGS event page URL, or EMSC ID. For USGS, also returns available PAGER, ShakeMap, DYFI, focal mechanism, ground failure, preferred origin, finite-fault, notice, and observed-impact summaries. Small automatic events often have only origin quality. Large reviewed events usually have more. Use include for additional products. EMSC returns the normalized event and marks requested groups not_published. Get IDs and event URLs from earthquake_get_feed or earthquake_search_events. USGS associated_ids also work.',
+    'Get an event by USGS ID, USGS event page URL or EMSC unid from earthquake_get_feed or earthquake_search_events. USGS associated_ids also work. USGS detail can include PAGER, ShakeMap, DYFI, focal mechanism, ground failure, preferred origin, finite-fault models, sequence, links, notices and observed impacts. Small automatic events often have only origin quality. Large reviewed events usually have more. EMSC can return emsc_felt_reports and opt-in moment_tensors. Use include for additional data.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
 
   input: z.object({
@@ -60,7 +66,7 @@ export const earthquakeGetEvent = tool('earthquake_get_event', {
       .array(z.enum(EVENT_INCLUDE_GROUPS))
       .optional()
       .describe(
-        'Optional USGS groups. Origins, moment tensors, and summary require no extra download; magnitudes and arrivals share a download. Forecasts add a download per version. PAGER estimates add latency for loss and exposure data. DYFI places add a download and can be large on widely felt events. Omit for the default response.',
+        'Omit for the default response. EMSC supports moment_tensors through a separate lookup. For USGS, origins, moment_tensors and summary require no extra download. Magnitudes and arrivals share a download. Forecasts add one per version. PAGER adds loss, exposure and regional context files. Each of dyfi_places, city_shaking and shake_alert can add a download. The two place lists can be large.',
       ),
     forecast_version: z
       .enum(['latest', 'first', 'all'])
@@ -78,6 +84,7 @@ export const earthquakeGetEvent = tool('earthquake_get_event', {
 
   output: z.object({
     event: EarthquakeEventSchema.describe('Full earthquake event detail.'),
+    feltReportsUnavailable: FeltReportsUnavailableSchema,
     detail: EarthquakeDetailSchema.optional().describe(
       'Available USGS analysis product fields. Omitted products or fields do not imply zero impact.',
     ),
@@ -104,7 +111,7 @@ export const earthquakeGetEvent = tool('earthquake_get_event', {
     ),
     aftershock_forecasts: AftershockForecastsSchema.optional(),
     pager: PagerEstimatesSchema.optional().describe(
-      'PAGER losses and population exposure for latest or first; estimates change with revisions.',
+      'PAGER losses, population exposure and regional context for latest or first. Estimates change with revisions.',
     ),
     pager_versions: PagerVersionsSchema.optional().describe(
       'PAGER history, oldest first, when pager is requested with pager_version all.',
@@ -118,6 +125,12 @@ export const earthquakeGetEvent = tool('earthquake_get_event', {
       .describe(
         "USGS's written summaries (key points, tectonic summary) in USGS order, if requested and published.",
       ),
+    city_shaking: CityShakingSchema.optional().describe(
+      'All cities in the preferred PAGER model, which can lag ShakeMap. Independent of pager_version. Lists can be large.',
+    ),
+    shake_alert: ShakeAlertSchema.optional().describe(
+      'US West Coast ShakeAlert summary. Issuance and estimated warning times cannot establish individual delivery.',
+    ),
     unavailable_includes: z
       .array(UnavailableIncludeSchema)
       .optional()
@@ -199,13 +212,10 @@ export const earthquakeGetEvent = tool('earthquake_get_event', {
         : input.pager_version !== undefined
           ? [input.pager_version]
           : [];
-    let result: Awaited<ReturnType<UsgsService['getEvent']>>;
+    let result: Awaited<ReturnType<UsgsService['getEvent']>> & FeltReportStatus;
     try {
       result = emsc
-        ? {
-            ...(await getEmscService().getEvent(input.event_id, ctx)),
-            ...unpublishedIncludes(normalizeIncludeGroups(input.include)),
-          }
+        ? await getEmscService().getEvent(input.event_id, ctx, input.include ?? [])
         : await getUsgsService().getEvent(input.event_id, ctx, input.include ?? [], ...versions);
     } catch (err) {
       if (err instanceof McpError && err.data?.reason === 'event_deleted') {
@@ -263,6 +273,9 @@ export const earthquakeGetEvent = tool('earthquake_get_event', {
   format: (result) => {
     const lines = [
       ...formatEvent(result.event),
+      ...(result.feltReportsUnavailable
+        ? ['**EMSC-CSEM felt reports unavailable.** Retry to retrieve the count.']
+        : []),
       ...formatEventDetail(result.detail),
       ...formatEventIncludes(result),
     ];

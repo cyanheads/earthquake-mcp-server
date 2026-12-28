@@ -6,8 +6,16 @@
 
 import { resource, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
-import { EarthquakeDetailSchema, EarthquakeEventSchema } from '@/mcp-server/tools/schemas.js';
-import { getEmscService, isEmscEventId } from '@/services/emsc/emsc-service.js';
+import {
+  EarthquakeDetailSchema,
+  EarthquakeEventSchema,
+  FeltReportsUnavailableSchema,
+} from '@/mcp-server/tools/schemas.js';
+import {
+  type FeltReportStatus,
+  getEmscService,
+  isEmscEventId,
+} from '@/services/emsc/emsc-service.js';
 import { parseEventId } from '@/services/usgs/event-id.js';
 import { getUsgsService, type UsgsService } from '@/services/usgs/usgs-service.js';
 
@@ -15,7 +23,7 @@ export const earthquakeEventResource = resource('earthquake://event/{event_id}',
   name: 'earthquake-event',
   title: 'Earthquake Event',
   description:
-    'Earthquake event detail by USGS event ID, percent-encoded USGS event page URL (https://earthquake.usgs.gov/earthquakes/eventpage/<id>), or EMSC event ID (e.g. "20190706_0000043") as injectable context. Returns the normalized event; a USGS event adds the analysis products only the single-event response holds: PAGER alert, ShakeMap ground motion, DYFI felt reports, focal mechanism from a moment tensor or a standalone focal-mechanism product, ground-failure alerts with aggregate hazard and population exposure estimates, origin quality, finite-fault model plane and segment dimensions, USGS notices, and the observed casualty and damage statement. Groups with no projected field are omitted; EMSC publishes none of them. Use event IDs or USGS event URLs from earthquake_get_feed or earthquake_search_events results.',
+    'Event detail by USGS ID, percent-encoded USGS event page URL (https://earthquake.usgs.gov/earthquakes/eventpage/<id>, optional tab path, query or fragment) or EMSC unid (20190706_0000043). Get IDs or URLs from earthquake_get_feed or earthquake_search_events. EMSC returns the normalized event with available EMSC-CSEM felt reports. USGS can add PAGER alerts, ShakeMap ground motion, DYFI reports, focal mechanism from a moment tensor or standalone product, ground-failure alerts with hazard and population estimates, origin quality, finite-fault planes, segments, peak slip and model depth, sequence bounds, historical event links, notices and distinct observed impact statements. Empty groups are omitted. Use earthquake_get_event for opt-in groups.',
   mimeType: 'application/json',
 
   params: z.object({
@@ -51,6 +59,7 @@ export const earthquakeEventResource = resource('earthquake://event/{event_id}',
 
   output: z.object({
     event: EarthquakeEventSchema.describe('Full earthquake event detail.'),
+    feltReportsUnavailable: FeltReportsUnavailableSchema,
     detail: EarthquakeDetailSchema.optional().describe(
       'Projected USGS analysis products. Absent when no projected field is available; absence does not mean impact was zero.',
     ),
@@ -93,7 +102,7 @@ export const earthquakeEventResource = resource('earthquake://event/{event_id}',
   async handler(params, ctx) {
     ctx.log.debug('Fetching event resource', { event_id: params.event_id });
     const emsc = isEmscEventId(params.event_id);
-    let result: Awaited<ReturnType<UsgsService['getEvent']>>;
+    let result: Awaited<ReturnType<UsgsService['getEvent']>> & FeltReportStatus;
     try {
       result = emsc
         ? await getEmscService().getEvent(params.event_id, ctx)
@@ -141,6 +150,7 @@ export const earthquakeEventResource = resource('earthquake://event/{event_id}',
     }
     return {
       event: result.event,
+      ...(result.feltReportsUnavailable ? { feltReportsUnavailable: true } : {}),
       ...(result.detail ? { detail: result.detail } : {}),
     };
   },

@@ -7,8 +7,14 @@
  */
 
 import { Tokenizer } from 'htmlparser2';
-import { maybe, productUpdateTimeIso } from './product-fields.js';
-import type { EventText, UsgsProduct, UsgsTextProductProperties } from './types.js';
+import { maybe, nonBlank, productUpdateTimeIso } from './product-fields.js';
+import type {
+  EarthquakeEventDetail,
+  EventText,
+  ImpactStatement,
+  UsgsProduct,
+  UsgsTextProductProperties,
+} from './types.js';
 
 type ProductContents = NonNullable<UsgsProduct['contents']>;
 
@@ -302,11 +308,6 @@ function productText(product: UsgsProduct): string | undefined {
   return text === '' ? undefined : text;
 }
 
-/** A nonblank upstream string; absent, blank, or another type yields undefined. */
-function nonBlank(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() !== '' ? value : undefined;
-}
-
 /**
  * Every product of one text type that carries inline text, in upstream order, with the
  * publication time and review state each product reports.
@@ -326,12 +327,25 @@ export function projectTexts(products: readonly UsgsProduct[] | undefined): Even
   });
 }
 
-/** The preferred `impact-text` product's inline statement, with its publication time. */
+/** Preserve USGS order and the first publication metadata for each distinct converted text. */
 export function projectObservedImpact(
   products: readonly UsgsProduct[] | undefined,
-): Omit<EventText, 'review_status'> | undefined {
-  const product = products?.[0];
-  const text = product === undefined ? undefined : productText(product);
-  if (text === undefined) return;
-  return { text, ...maybe('version_updated', productUpdateTimeIso(product?.updateTime)) };
+): EarthquakeEventDetail['observed_impact'] {
+  if (!products?.length) return;
+  const seen = new Set<string>();
+  let first: EarthquakeEventDetail['observed_impact'];
+  for (const product of products) {
+    const text = productText(product);
+    if (text === undefined || seen.has(text)) continue;
+    seen.add(text);
+    const statement: ImpactStatement = {
+      text,
+      ...maybe('version_updated', productUpdateTimeIso(product.updateTime)),
+    };
+    if (first) {
+      first.other_statements ??= [];
+      first.other_statements.push(statement);
+    } else first = statement;
+  }
+  return first;
 }

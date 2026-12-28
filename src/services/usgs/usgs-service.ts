@@ -14,6 +14,7 @@ import {
 } from '@cyanheads/mcp-ts-core/errors';
 import type { StorageService } from '@cyanheads/mcp-ts-core/storage';
 import { fetchWithTimeout, withRetry } from '@cyanheads/mcp-ts-core/utils';
+import { fetchOriginTimes, MAX_ORIGINS } from '../origin-times.js';
 import {
   CALL_DEADLINE_MS,
   HTML_BODY,
@@ -35,7 +36,7 @@ import {
   originLocationQuality,
 } from './event-includes.js';
 import { projectMomentTensor } from './moment-tensor.js';
-import { maybe, num, productUpdateTimeIso } from './product-fields.js';
+import { CatalogCircle, maybe, nonBlank, num, productUpdateTimeIso } from './product-fields.js';
 import { shakeMapMaxima } from './shakemap-maxima.js';
 import { projectObservedImpact, projectTexts } from './text-products.js';
 import type {
@@ -44,6 +45,8 @@ import type {
   EarthquakeQueryParams,
   EventIncludeGroup,
   EventIncludes,
+  EventLink,
+  EventSequence,
   ForecastVersion,
   GroundFailureHazardEstimate,
   PagerVersion,
@@ -59,6 +62,7 @@ import type {
   UsgsShakeMapProperties,
   UsgsVocabulary,
 } from './types.js';
+import { SLIP_CUTOFF_UTC } from './types.js';
 
 /**
  * Top-level shapes of the documents USGS answers with. Each guard checks what its caller
@@ -218,17 +222,62 @@ function numPair(value: string | undefined): [number, number] | undefined {
   return [low, high];
 }
 
-/** Keep a nonblank upstream string property; absent or blank yields undefined. */
-function nonBlank(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim().length > 0 ? value : undefined;
+const ProductTimeSchema = z.iso.datetime({ offset: true });
+
+/** Convert a product's ISO timestamp with its reported offset to UTC. */
+function productTimeIso(value: unknown): string | undefined {
+  const parsed = ProductTimeSchema.safeParse(value);
+  return parsed.success ? productUpdateTimeIso(Date.parse(parsed.data)) : undefined;
 }
 
-const ProductProcessTimeSchema = z.iso.datetime({ offset: true });
+/** A sequence can outlive the forecast or have no forecast at all. */
+function projectSequence(product: UsgsProduct | undefined): EventSequence | undefined {
+  if (!product) return;
+  const props = product.properties;
+  const region =
+    props?.['region-type'] === 'circle'
+      ? CatalogCircle.safeParse({
+          latitude: num(props['circle-latitude']),
+          longitude: num(props['circle-longitude']),
+          radius_km: num(props['circle-radiuskm']),
+        }).data
+      : undefined;
+  return group({
+    ...maybe('type', nonBlank(props?.['sequence-type'])),
+    ...maybe('start', productTimeIso(props?.starttime)),
+    ...maybe('end', productTimeIso(props?.endtime)),
+    ...maybe('region', region),
+    ...maybe('review_status', nonBlank(props?.['review-status'])),
+    ...maybe('version_updated', productUpdateTimeIso(product.updateTime)),
+  });
+}
 
-/** Convert the ShakeMap processing timestamp with its reported offset to UTC. */
-function productProcessTime(value: unknown): string | undefined {
-  const parsed = ProductProcessTimeSchema.safeParse(value);
-  return parsed.success ? productUpdateTimeIso(Date.parse(parsed.data)) : undefined;
+/** Keep each eligible destination as published, without resolving or fetching it. */
+function projectEventLinks(
+  products: Record<string, UsgsProduct[] | undefined>,
+): EventLink[] | undefined {
+  const links: EventLink[] = [];
+  for (const type of ['impact-link', 'general-link']) {
+    for (const product of products[type] ?? []) {
+      const text = nonBlank(product.properties?.text);
+      const url = nonBlank(product.properties?.url);
+      if (
+        !text ||
+        !url ||
+        /[\r\n\0]/.test(url) ||
+        !/^https?:\/\/[^/\\\s]/i.test(url) ||
+        !URL.canParse(url)
+      )
+        continue;
+      links.push({
+        text,
+        url,
+        ...maybe('source', nonBlank(product.source)),
+        ...maybe('version_updated', productUpdateTimeIso(product.updateTime)),
+      });
+    }
+  }
+  return links.length ? links : undefined;
 }
 
 /** Read a nonnegative integer product revision. */
@@ -289,15 +338,28 @@ function projectSegments(props: UsgsFiniteFaultProperties) {
   });
 }
 
+const slipCutoffMs = Date.parse(SLIP_CUTOFF_UTC);
+
 /** The model plane is segment 1's inversion grid, larger than the area that slipped. */
 function projectFiniteFaultModel(product: UsgsProduct<UsgsFiniteFaultProperties>) {
   const props = product.properties;
+  const updated = productUpdateTimeIso(product.updateTime);
   return {
+    ...maybe('magnitude', num(props?.['derived-magnitude'])),
+    ...maybe('magnitude_type', nonBlank(props?.['derived-magnitude-type'])),
+    ...maybe(
+      'max_slip_m',
+      updated && product.updateTime !== undefined && product.updateTime >= slipCutoffMs
+        ? num(props?.['maximum-slip'])
+        : undefined,
+    ),
+    ...maybe('top_depth_km', num(props?.['model-top'])),
+    ...maybe('review_status', nonBlank(props?.['review-status'])),
     ...maybe('plane_length_km', num(props?.['model-length'])),
     ...maybe('plane_width_km', num(props?.['model-width'])),
     ...maybe('segments', props ? projectSegments(props) : undefined),
     ...maybe('model_url', contentUrl(product, 'FFM.geojson', 'basic_inversion.param')),
-    ...maybe('version_updated', productUpdateTimeIso(product.updateTime)),
+    ...maybe('version_updated', updated),
   };
 }
 
@@ -348,7 +410,7 @@ function projectDetail(
           nonBlank(shakemap?.properties?.['review-status']) ??
             nonBlank(shakemap?.properties?.reviewstatus),
         ),
-        ...maybe('process_time', productProcessTime(shakemap?.properties?.['process-timestamp'])),
+        ...maybe('process_time', productTimeIso(shakemap?.properties?.['process-timestamp'])),
         ...maybe(
           'intensity_map_url',
           contentUrl(shakemap, 'download/intensity.jpg', 'download/intensity.pdf'),
@@ -410,6 +472,8 @@ function projectDetail(
         ),
       }),
     ),
+    ...maybe('sequence', projectSequence(products['event-sequence']?.[0])),
+    ...maybe('links', projectEventLinks(products)),
     ...maybe('notices', group(projectTexts(products['general-header']))),
     ...maybe('observed_impact', projectObservedImpact(products['impact-text'])),
   });
@@ -860,7 +924,7 @@ export class UsgsService {
         }
 
         const data = parseJsonBody(text, 'USGS', isCountResponse);
-        const maxAllowed = data.maxAllowed ?? 20000;
+        const maxAllowed = data.maxAllowed ?? MAX_ORIGINS;
         return {
           count: data.count,
           maxAllowed,
@@ -876,6 +940,12 @@ export class UsgsService {
         signal: ctx.signal,
       },
     );
+  }
+
+  /** Read the same filter set as countEvents under the remaining call deadline. */
+  originTimes(params: EarthquakeQueryParams, ctx: Context, deadline: number) {
+    const url = `${this.baseUrl}/fdsnws/event/1/query?${this.buildFdsnQuery(params)}`;
+    return fetchOriginTimes('USGS', url, ctx, this.timeoutMs, deadline - Date.now());
   }
 
   /** Build FDSN query string from params. */

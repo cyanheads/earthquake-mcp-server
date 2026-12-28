@@ -58,6 +58,8 @@ function stubFetch(responder: (url: URL, init?: RequestInit) => Response | Promi
 /** SeismicPortal answering the Ridgecrest unid by ID and the search that finds it. */
 function seismicPortal(url: URL): Response {
   if (url.hostname !== 'www.seismicportal.eu') throw new Error(`unexpected fetch ${url.href}`);
+  if (url.pathname === '/testimonies-ws/api/search') return new Response(null, { status: 204 });
+  if (url.pathname === '/mtws/api/search') return Response.json({});
   return new Response(
     emscFixture(
       url.searchParams.get('eventid') === '20190706_0000043'
@@ -530,9 +532,13 @@ describe('earthquake_get_event — default response (characterization)', () => {
             "version_updated": "2026-10-28T02:40:36.371Z",
           },
           "finite_fault": {
+            "magnitude": 7.658392978073394,
+            "magnitude_type": "Mw",
+            "max_slip_m": 11.0582,
             "model_url": "https://earthquake.usgs.gov/product/finite-fault/us6000u18k_1/us/1792710177789/FFM.geojson",
             "plane_length_km": 55,
             "plane_width_km": 33.6,
+            "review_status": "reviewed",
             "segments": [
               {
                 "dip": 60,
@@ -553,6 +559,7 @@ describe('earthquake_get_event — default response (characterization)', () => {
                 "width_km": 16.8376,
               },
             ],
+            "top_depth_km": 0.3756443470178592,
             "version_updated": "2026-10-22T23:02:57.789Z",
           },
           "ground_failure": {
@@ -629,6 +636,18 @@ describe('earthquake_get_event — default response (characterization)', () => {
             "num_stations_used": 108,
             "review_status": "reviewed",
             "version_updated": "2026-10-09T18:27:59.040Z",
+          },
+          "sequence": {
+            "end": "2027-10-27T02:21:23.226Z",
+            "region": {
+              "latitude": 7.5532,
+              "longitude": -80.7496,
+              "radius_km": 381.6,
+            },
+            "review_status": "reviewed",
+            "start": "2026-09-09T17:56:06.036Z",
+            "type": "sequence",
+            "version_updated": "2026-10-26T16:04:26.275Z",
           },
           "shakemap": {
             "code_version": "4.5.0",
@@ -713,7 +732,8 @@ describe('earthquake_get_event — default response (characterization)', () => {
       **Moment tensor:** Scalar moment: 377000000000000000000 N·m | Derived depth: 13.5 km | Magnitude: 7.7 | Magnitude type: Mww | Double-couple: 0.7789 | Tensor source: us | Updated: 2026-10-09T18:27:59.040Z | Nodal plane 1: strike 25.21°, dip 74.77°, rake -155.3° | Nodal plane 2: strike 288.32°, dip 66.22°, rake -16.68° | Nodal planes from: moment-tensor / source: us / code: us_6000u18k_mww / updated: 2026-10-09T18:27:59.040Z
       **Ground failure:** Landslide alert: orange (aggregate hazard: 56 km², hazard alert: orange, hazard 1-std: 52.88022258612495 to 59.83431358786954 km²; population: 200, population alert: yellow, population 1-std: 181.65789274669797 to 225.895023246377) | Liquefaction alert: orange (aggregate hazard: 880 km², hazard alert: orange, hazard 1-std: 837.404877472123 to 927.9112500600816 km²; population: 49000, population alert: orange, population 1-std: 44984.44954486629 to 53138.377109414636) | Updated: 2026-10-17T02:18:00.720Z | ShakeMap revision: 11 | Rupture warning: true
       **Origin quality:** Azimuthal gap: 45° | Stations used: 108 | Horizontal error: 6.48 km | Depth error: 3.947 km | Depth type: from location | Review status: reviewed | Updated: 2026-10-09T18:27:59.040Z
-      **Finite fault:** Model plane (segment 1): length 55 km, width 33.6 km | Segment 1: strike 295°, dip 60°, length 40.2535 km, width 15.8694 km | Segment 2: strike 275°, dip 60°, length 30.3908 km, width 10.4684 km | Segment 3: strike 295°, dip 60°, length 29.7304 km, width 16.8376 km | Updated: 2026-10-22T23:02:57.789Z | Model: [https://earthquake.usgs.gov/product/finite-fault/us6000u18k_1/us/1792710177789/FFM.geojson](<https://earthquake.usgs.gov/product/finite-fault/us6000u18k_1/us/1792710177789/FFM.geojson>)",
+      **Finite fault:** Model plane (segment 1): length 55 km, width 33.6 km | Segment 1: strike 295°, dip 60°, length 40.2535 km, width 15.8694 km | Segment 2: strike 275°, dip 60°, length 30.3908 km, width 10.4684 km | Segment 3: strike 295°, dip 60°, length 29.7304 km, width 16.8376 km | Peak slip: 11.0582 m | Model top depth: 0.3756443470178592 km | Model magnitude: 7.658392978073394 | Magnitude type: Mw | Review status: reviewed | Updated: 2026-10-22T23:02:57.789Z | Model: [https://earthquake.usgs.gov/product/finite-fault/us6000u18k_1/us/1792710177789/FFM.geojson](<https://earthquake.usgs.gov/product/finite-fault/us6000u18k_1/us/1792710177789/FFM.geojson>)
+      **USGS sequence:** Type: sequence | Start: 2026-09-09T17:56:06.036Z | End: 2027-10-27T02:21:23.226Z | Latitude: 7.5532° | Longitude: -80.7496° | Radius: 381.6 km | Review status: reviewed | Updated: 2026-10-26T16:04:26.275Z",
           "type": "text",
         },
       ]
@@ -836,24 +856,27 @@ describe('earthquake_get_event — include on the wire', () => {
     expect(text).toContain('- aftershock_forecast: not_published');
   });
 
-  it('lists every requested group as not_published for an EMSC unid, with no USGS request', async () => {
+  it('distinguishes unread EMSC XML groups from unpublished USGS products', async () => {
     const urls = stubFetch(seismicPortal);
     const result = await runToolContract(earthquakeGetEvent, {
       event_id: '20190706_0000043',
       include: ['pager', 'aftershock_forecast', 'origins'],
     });
     expect(result.isError).not.toBe(true);
-    expect(urls.map((url) => url.hostname)).toEqual(['www.seismicportal.eu']);
+    expect(urls.map((url) => url.host + url.pathname)).toEqual([
+      'www.seismicportal.eu/fdsnws/event/1/query',
+      'www.seismicportal.eu/testimonies-ws/api/search',
+    ]);
     expect(Object.keys(result.structuredContent ?? {})).toEqual(['event', 'unavailable_includes']);
     expect(result.structuredContent).toMatchObject({
       unavailable_includes: [
-        { group: 'origins', reason: 'not_published' },
+        { group: 'origins', reason: 'not_read_from_source' },
         { group: 'aftershock_forecast', reason: 'not_published' },
         { group: 'pager', reason: 'not_published' },
       ],
     });
     const text = JSON.stringify(result.content);
-    expect(text).toContain('- origins: not_published');
+    expect(text).toContain('- origins: not_read_from_source');
     expect(text).toContain('- aftershock_forecast: not_published');
     expect(text).toContain('- pager: not_published');
   });
@@ -1228,13 +1251,17 @@ describe('earthquake_get_event — moment_tensors on the wire (issue #111)', () 
     );
   });
 
-  it('reports moment_tensors not_published for an EMSC unid, with no USGS request', async () => {
+  it('reports moment_tensors not_published on an empty EMSC tensor response', async () => {
     const urls = stubFetch(seismicPortal);
     const result = await runToolContract(earthquakeGetEvent, {
       event_id: '20190706_0000043',
       include: ['moment_tensors'],
     });
-    expect(urls.map((url) => url.hostname)).toEqual(['www.seismicportal.eu']);
+    expect(urls.map((url) => url.host + url.pathname).sort()).toEqual([
+      'www.seismicportal.eu/fdsnws/event/1/query',
+      'www.seismicportal.eu/mtws/api/search',
+      'www.seismicportal.eu/testimonies-ws/api/search',
+    ]);
     expect(result.structuredContent).toMatchObject({
       unavailable_includes: [{ group: 'moment_tensors', reason: 'not_published' }],
     });
@@ -1302,6 +1329,79 @@ describe('earthquake_get_event — USGS text products on the wire (issue #109)',
       createMockContext({ errors: earthquakeEventResource.errors }),
     );
     expect(resource.detail).toMatchObject(detail);
+  });
+
+  it('keeps distinct impact statements and historical links beside an opt-in summary', async () => {
+    const event = JSON.parse(fixture(T7ZP));
+    const products = event.properties.products;
+    const report = (bytes: string, updateTime: number) => ({
+      updateTime,
+      contents: { '': { bytes, contentType: 'text/plain' } },
+    });
+    products['impact-text'] = [
+      { contents: { '': { url: 'https://example.org/skipped' } } },
+      report('40 reported', 2000),
+      report('34 *reported*\n[earlier]', 1000),
+      report('40 reported', 3000),
+    ];
+    const bulletin = {
+      text: 'Cancellation [4] *literal*',
+      url: 'https://example.org/a(b)?x=1&y=2',
+    };
+    const alert = { text: 'Alert', url: 'http://example.org/alert' };
+    const map = { text: 'Map', url: 'https://example.org/map' };
+    products['general-link'] = [{ properties: map }];
+    products['impact-link'] = [
+      { properties: bulletin, source: 'at', updateTime: 4000 },
+      { properties: { text: 'Skip', url: '/relative' } },
+      { properties: alert },
+    ];
+    const { urls } = stubUsgsEvent('us6000t7zp', {}, () => Response.json(event));
+    const result = await runToolContract(earthquakeGetEvent, {
+      event_id: 'us6000t7zp',
+      include: ['summary'],
+    });
+    const detail = {
+      observed_impact: {
+        text: '40 reported',
+        version_updated: '1970-01-01T00:00:02.000Z',
+        other_statements: [
+          { text: '34 *reported*\n[earlier]', version_updated: '1970-01-01T00:00:01.000Z' },
+        ],
+      },
+      links: [
+        { ...bulletin, source: 'at', version_updated: '1970-01-01T00:00:04.000Z' },
+        alert,
+        map,
+      ],
+    };
+    expect(result.structuredContent).toMatchObject({
+      event: { tsunami: 0 },
+      detail,
+      summary: expect.any(Array),
+    });
+    expect(urls).toHaveLength(1);
+    const text = markdown(result);
+    expect(text).toContain('1 of 2** (Updated: 1970-01-01T00:00:02.000Z)');
+    expect(text).toContain('2 of 2** (Updated: 1970-01-01T00:00:01.000Z)');
+    for (const gfm of [false, true]) {
+      expect(paragraphs(text, gfm)).toEqual(
+        expect.arrayContaining(['40 reported', '34 *reported*\n[earlier]']),
+      );
+      const html = marked.parse(text, { async: false, gfm });
+      expect(html).toContain(
+        '<a href="https://example.org/a(b)?x=1&amp;y=2">Cancellation [4] *literal*</a> (Source: at | Updated: 1970-01-01T00:00:04.000Z)',
+      );
+      expect(html).toContain('<a href="http://example.org/alert">Alert</a>');
+      expect(html).toContain('<a href="https://example.org/map">Map</a>');
+      expect(html).not.toContain('/relative');
+    }
+    const resource = await earthquakeEventResource.handler(
+      { event_id: 'us6000t7zp' },
+      createMockContext({ errors: earthquakeEventResource.errors }),
+    );
+    expect(earthquakeEventResource.output!.parse(resource)).toMatchObject({ detail });
+    expect(urls).toHaveLength(2);
   });
 
   it('returns the us6000t7zp notice and observed impact from the event lookup alone', async () => {
@@ -1423,7 +1523,12 @@ describe('earthquake_get_event — EMSC unids (issue #53)', () => {
 
     expect(lookup.isError).not.toBe(true);
     expect(urls.every((url) => url.hostname === 'www.seismicportal.eu')).toBe(true);
-    expect(urls.filter((url) => url.searchParams.has('eventid'))).toHaveLength(2);
+    expect(
+      urls.filter(
+        (url) => url.pathname === '/fdsnws/event/1/query' && url.searchParams.has('eventid'),
+      ),
+    ).toHaveLength(2);
+    expect(urls.filter((url) => url.pathname === '/testimonies-ws/api/search')).toHaveLength(3);
     expect(Object.keys(lookup.structuredContent ?? {})).toEqual(['event']);
     const { event } = lookup.structuredContent as { event: unknown };
     expect(event).toStrictEqual((search.structuredContent as { events: unknown[] }).events[0]);
@@ -1546,7 +1651,8 @@ describe('earthquake_get_event — finite-fault models on every surface (issue #
     expect(detail.finite_fault).toMatchObject({
       plane_length_km: 103.125,
       plane_width_km: 108.2433,
-      other_models: [{ code: 'us6000slss_2', segments: [{ strike: 11.5427 }] }],
+      max_slip_m: 1.0241,
+      other_models: [{ code: 'us6000slss_2', max_slip_m: 1.1665, segments: [{ strike: 11.5427 }] }],
     });
 
     const resource = await earthquakeEventResource.handler(
@@ -1558,10 +1664,10 @@ describe('earthquake_get_event — finite-fault models on every surface (issue #
 
     const html = marked.parse(markdown(result), { async: false });
     expect(html).toContain(
-      '<strong>Finite fault:</strong> Model plane (segment 1): length 103.125 km, width 108.2433 km | Segment 1: strike 199.6996°, dip 58.609°, length 57.1476 km, width 49.0934 km | Updated: 2026-04-02T02:10:32.508Z | Model: <a href="https://earthquake.usgs.gov/product/finite-fault/us6000slss_1/us/1775095832508/FFM.geojson">',
+      '<strong>Finite fault:</strong> Model plane (segment 1): length 103.125 km, width 108.2433 km | Segment 1: strike 199.6996°, dip 58.609°, length 57.1476 km, width 49.0934 km | Peak slip: 1.0241 m | Model top depth: 5.74 km | Model magnitude: 7.407 | Magnitude type: Mw | Review status: reviewed | Updated: 2026-04-02T02:10:32.508Z | Model: <a href="https://earthquake.usgs.gov/product/finite-fault/us6000slss_1/us/1775095832508/FFM.geojson">',
     );
     expect(html).toContain(
-      '<strong>Other finite-fault model:</strong> Code: us6000slss_2 | Model plane (segment 1): length 103.125 km, width 113.4375 km | Segment 1: strike 11.5427°, dip 31.6506°, length 43.144 km, width 62.7218 km | Updated: 2026-04-02T02:08:59.998Z | Model: <a href="https://earthquake.usgs.gov/product/finite-fault/us6000slss_2/us/1775095739998/FFM.geojson">',
+      '<strong>Other finite-fault model:</strong> Code: us6000slss_2 | Model plane (segment 1): length 103.125 km, width 113.4375 km | Segment 1: strike 11.5427°, dip 31.6506°, length 43.144 km, width 62.7218 km | Peak slip: 1.1665 m | Model top depth: 4.2454 km | Model magnitude: 7.4087 | Magnitude type: Mw | Review status: reviewed | Updated: 2026-04-02T02:08:59.998Z | Model: <a href="https://earthquake.usgs.gov/product/finite-fault/us6000slss_2/us/1775095739998/FFM.geojson">',
     );
   });
 });
@@ -1995,7 +2101,10 @@ describe('earthquake_get_event — dyfi_places and pager_version on the wire (is
       pager_version: 'all',
     });
     expect(result.isError).not.toBe(true);
-    expect(urls.map((u) => u.hostname)).toEqual(['www.seismicportal.eu']);
+    expect(urls.map((u) => u.host + u.pathname)).toEqual([
+      'www.seismicportal.eu/fdsnws/event/1/query',
+      'www.seismicportal.eu/testimonies-ws/api/search',
+    ]);
     expect(result.structuredContent).toMatchObject({
       unavailable_includes: [
         { group: 'pager', reason: 'not_published' },

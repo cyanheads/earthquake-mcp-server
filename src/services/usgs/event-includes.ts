@@ -1,14 +1,12 @@
 /**
- * @fileoverview Resolves the opt-in include groups of an event lookup — alternative
- * origins, magnitudes, contributed moment tensors, phase arrivals, the aftershock
- * forecast, PAGER loss estimates (and version history), per-place DYFI intensities, and
- * USGS's written summary — from the products on a USGS single-event response.
+ * @fileoverview Resolves opt-in event groups from USGS products and their content files.
  * @module services/usgs/event-includes
  */
 
 import type { Context } from '@cyanheads/mcp-ts-core';
 import { isCancellation } from '../upstream-call.js';
 import { projectAftershockForecast } from './aftershock-forecast.js';
+import { projectCityShaking } from './city-shaking.js';
 import { DYFI_PLACES_FILE, projectDyfiPlaces } from './dyfi-places.js';
 import { projectMomentTensors } from './moment-tensor.js';
 import {
@@ -21,6 +19,7 @@ import {
 } from './pager-estimates.js';
 import { maybe, num, productUpdateTimeIso } from './product-fields.js';
 import { parsePhaseData, projectArrivals, projectMagnitudes } from './quakeml.js';
+import { projectShakeAlert, shakeAlertMetadata } from './shake-alert.js';
 import { projectTexts } from './text-products.js';
 import {
   type AftershockForecast,
@@ -164,16 +163,6 @@ export function normalizeIncludeGroups(
   requested: readonly EventIncludeGroup[] | undefined,
 ): EventIncludeGroup[] {
   return EVENT_INCLUDE_GROUPS.filter((group) => requested?.includes(group));
-}
-
-/**
- * Every requested group reported as `not_published`, for an event whose source carries
- * no USGS products at all. Empty when nothing was requested.
- */
-export function unpublishedIncludes(groups: readonly EventIncludeGroup[]): EventIncludes {
-  return groups.length === 0
-    ? {}
-    : { unavailable_includes: groups.map((group) => ({ group, reason: 'not_published' })) };
 }
 
 type LocationQualityKey = 'minimum-distance' | 'horizontal-error' | 'vertical-error';
@@ -347,6 +336,8 @@ function attempt<T>(project: () => T, label: string, ctx: Context): T | undefine
  * timeline via `includesuperseded=true` for `first`/`all`); `dyfi_places` fetches the
  * preferred `dyfi` product's `cdi_zip.txt`; `summary` reads the text every `general-text`
  * product carries inline, with no request, and is `not_published` when none carries any.
+ * `city_shaking` always reads the preferred PAGER cities. `shake_alert` reads the
+ * summary or, for a missed message without one, the product metadata alone.
  * Independent groups run concurrently; forecast history caps its downloads at four.
  * A group whose product the event lacks — for `pager`, a product that lists no alerts or
  * no exposures file — is `not_published` with no request; a failed fetch or projection is
@@ -366,22 +357,51 @@ export async function loadEventIncludes(
 
   const phaseGroups = groups.filter((g) => g === 'magnitudes' || g === 'arrivals');
   const phaseUrl = products?.['phase-data']?.[0]?.contents?.['quakeml.xml']?.url;
-  const dyfiUrl = products?.dyfi?.[0]?.contents?.[DYFI_PLACES_FILE]?.url;
+  const alert = products?.['shake-alert']?.[0];
+  const summaryFile = 'summary.json';
 
-  const [phaseEvent, forecastOutcome, pagerOutcome, dyfiPlaces] = await Promise.all([
-    phaseGroups.length > 0 && phaseUrl != null
-      ? settle(async () => parsePhaseData(await fetchText(phaseUrl)), 'Phase-data QuakeML', ctx)
-      : undefined,
-    wants('aftershock_forecast')
-      ? resolveForecastInclude(products, fetchText, ctx, options)
-      : undefined,
-    wants('pager')
-      ? resolvePagerInclude(products, pagerVersion, fetchText, options.fetchSupersededProducts, ctx)
-      : undefined,
-    wants('dyfi_places') && dyfiUrl != null
-      ? settle(async () => projectDyfiPlaces(await fetchText(dyfiUrl)), 'DYFI places', ctx)
-      : undefined,
-  ]);
+  async function singleFile<T>(
+    group: EventIncludeGroup,
+    product: UsgsProduct | undefined,
+    file: string,
+    project: (text: string, product: UsgsProduct) => T,
+  ) {
+    if (!wants(group)) return;
+    const url = product?.contents?.[file]?.url;
+    if (!product || url == null) {
+      unavailable.set(group, 'not_published');
+      return;
+    }
+    const value = await settle(async () => project(await fetchText(url), product), group, ctx);
+    if (value === undefined) unavailable.set(group, 'fetch_failed');
+    return value;
+  }
+
+  const [phaseEvent, forecastOutcome, pagerOutcome, dyfiPlaces, cities, shakeAlert] =
+    await Promise.all([
+      phaseGroups.length > 0 && phaseUrl != null
+        ? settle(async () => parsePhaseData(await fetchText(phaseUrl)), 'Phase-data QuakeML', ctx)
+        : undefined,
+      wants('aftershock_forecast')
+        ? resolveForecastInclude(products, fetchText, ctx, options)
+        : undefined,
+      wants('pager')
+        ? resolvePagerInclude(
+            products,
+            pagerVersion,
+            fetchText,
+            options.fetchSupersededProducts,
+            ctx,
+          )
+        : undefined,
+      singleFile('dyfi_places', products?.dyfi?.[0], DYFI_PLACES_FILE, projectDyfiPlaces),
+      singleFile('city_shaking', products?.losspager?.[0], 'json/cities.json', projectCityShaking),
+      wants('shake_alert') &&
+      alert?.status?.trim().toUpperCase() === 'MISSED' &&
+      alert.contents?.[summaryFile]?.url == null
+        ? shakeAlertMetadata(alert)
+        : singleFile('shake_alert', alert, summaryFile, projectShakeAlert),
+    ]);
 
   if (wants('origins')) {
     const origins = (products?.origin ?? []).map((product, index) =>
@@ -443,17 +463,16 @@ export async function loadEventIncludes(
     }
   }
 
-  if (wants('dyfi_places')) {
-    if (dyfiUrl == null) unavailable.set('dyfi_places', 'not_published');
-    else if (dyfiPlaces == null) unavailable.set('dyfi_places', 'fetch_failed');
-    else includes.dyfi_places = dyfiPlaces;
-  }
+  if (dyfiPlaces) includes.dyfi_places = dyfiPlaces;
 
   if (wants('summary')) {
     const summary = projectTexts(products?.['general-text']);
     if (summary.length > 0) includes.summary = summary;
     else unavailable.set('summary', 'not_published');
   }
+
+  if (cities) includes.city_shaking = cities;
+  if (shakeAlert) includes.shake_alert = shakeAlert;
 
   if (unavailable.size > 0) {
     includes.unavailable_includes = EVENT_INCLUDE_GROUPS.flatMap((group) => {

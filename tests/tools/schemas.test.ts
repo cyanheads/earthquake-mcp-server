@@ -379,6 +379,7 @@ describe('formatEvent — null impact fields reach content[] (issue #17)', () =>
       tsunami: null,
       source_catalog: 'EMSC-RTS',
       auth: 'NDI',
+      emsc_felt_reports: 0,
       // Decoded at the EMSC service boundary (issue #35) — a raw "se" code never
       // reaches this schema; its two axes arrive as two fields.
       event_type: 'earthquake',
@@ -397,6 +398,7 @@ describe('formatEvent — null impact fields reach content[] (issue #17)', () =>
       latitude: '38.8',
       longitude: '-122.8',
       depth_km: '**Depth:** unknown',
+      emsc_felt_reports: 'EMSC-CSEM felt reports: 0',
       felt: 'DYFI felt reports',
       cdi: 'CDI',
       mmi: 'ShakeMap MMI on land',
@@ -695,6 +697,7 @@ describe('USGS event field descriptions', () => {
     for (const product of [
       detail.notices.unwrap().element,
       detail.observed_impact.unwrap(),
+      detail.observed_impact.unwrap().shape.other_statements.unwrap().element,
       EventTextSchema,
     ]) {
       expect(product.shape.text.description).toContain('"- "');
@@ -772,19 +775,29 @@ describe('EarthquakeDetailSchema & formatEventDetail — finite-fault models (is
 
   it('retires the rupture_* names and gives every model the same fields', () => {
     expect(Object.keys(faultShape).sort()).toEqual([
+      'magnitude',
+      'magnitude_type',
+      'max_slip_m',
       'model_url',
       'other_models',
       'plane_length_km',
       'plane_width_km',
+      'review_status',
       'segments',
+      'top_depth_km',
       'version_updated',
     ]);
     expect(Object.keys(modelShape()).sort()).toEqual([
       'code',
+      'magnitude',
+      'magnitude_type',
+      'max_slip_m',
       'model_url',
       'plane_length_km',
       'plane_width_km',
+      'review_status',
       'segments',
+      'top_depth_km',
       'version_updated',
     ]);
     expect(Object.keys(segmentShape()).sort()).toEqual(['dip', 'length_km', 'strike', 'width_km']);

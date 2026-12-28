@@ -414,7 +414,15 @@ describe('earthquakeGetEvent — routes by ID shape (issue #53)', () => {
     } as unknown as emscModule.EmscService);
   });
 
-  it('sends an EMSC unid to EMSC only and reports requested groups as not_published', async () => {
+  it('routes the unid and requested groups to EMSC and preserves its reasons', async () => {
+    emscGetEvent.mockResolvedValueOnce({
+      event: emscEvent,
+      unavailable_includes: [
+        { group: 'origins', reason: 'not_read_from_source' },
+        { group: 'arrivals', reason: 'not_read_from_source' },
+        { group: 'pager', reason: 'not_published' },
+      ],
+    });
     const ctx = createMockContext({ errors: earthquakeGetEvent.errors });
     const input = earthquakeGetEvent.input.parse({
       event_id: '20190706_0000043',
@@ -422,13 +430,13 @@ describe('earthquakeGetEvent — routes by ID shape (issue #53)', () => {
     });
     const result = await earthquakeGetEvent.handler(input, ctx);
 
-    expect(emscGetEvent).toHaveBeenCalledWith('20190706_0000043', ctx);
+    expect(emscGetEvent).toHaveBeenCalledWith('20190706_0000043', ctx, input.include);
     expect(usgsGetEvent).not.toHaveBeenCalled();
     expect(result).toStrictEqual({
       event: emscEvent,
       unavailable_includes: [
-        { group: 'origins', reason: 'not_published' },
-        { group: 'arrivals', reason: 'not_published' },
+        { group: 'origins', reason: 'not_read_from_source' },
+        { group: 'arrivals', reason: 'not_read_from_source' },
         { group: 'pager', reason: 'not_published' },
       ],
     });

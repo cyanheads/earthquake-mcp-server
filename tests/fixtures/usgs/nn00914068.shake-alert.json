@@ -1,0 +1,60 @@
+{
+  "type": "USGSEarlyWarningSummary",
+  "version": "1.0",
+  "properties": {
+    "elapsed": 258.586,
+    "magnitude": 5.7,
+    "announcement": "Reviewed: ShakeAlert Message issued at 2026-04-14 01:29:28.8 UTC.",
+    "wea_report": "WEA delivery not confirmed."
+  },
+  "cities": {
+    "features": [
+      {
+        "properties": {
+          "name": "Carson City",
+          "citydist": 67.14947661974192,
+          "warning_time": 1.7939438908119136,
+          "mmi": 4
+        }
+      },
+      {
+        "properties": {
+          "name": "Reno",
+          "citydist": 72.71636703917085,
+          "warning_time": 3.3462674805495283,
+          "mmi": 4
+        }
+      },
+      {
+        "properties": {
+          "name": "South Lake Tahoe",
+          "citydist": 93.64150095418948,
+          "warning_time": 9.197870012490654,
+          "mmi": 3
+        }
+      },
+      {
+        "properties": {
+          "name": "Sacramento",
+          "citydist": 229.97479436590007,
+          "warning_time": 47.51284699241063,
+          "mmi": 2
+        }
+      }
+    ]
+  },
+  "alerts": [
+    {
+      "id": "initialAlertCollection",
+      "properties": { "elapsed": 17.33, "magnitude": 5.3, "num_stations": 4 }
+    },
+    {
+      "id": "maxMAlertCollection",
+      "properties": { "elapsed": 40.1, "magnitude": 5.5, "num_stations": 66 }
+    },
+    {
+      "id": "finalAlertCollection",
+      "properties": { "elapsed": 40.133, "magnitude": 5.5, "num_stations": 66 }
+    }
+  ]
+}

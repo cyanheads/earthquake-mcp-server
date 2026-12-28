@@ -46,14 +46,14 @@ export function oafRevision(
 
 /**
  * Stub `fetch` for one event. `products` maps a product type (`phase-data`, `oaf`,
- * `losspager`, `dyfi`) to one responder for every content file, or to responders per content
+ * `losspager`, `dyfi`, `shake-alert`) to one responder for every content file, or to responders per content
  * path. Pass `superseded` to answer `includesuperseded=true` event queries separately from
  * the default single-event response. Any other URL rejects and is still recorded.
  */
 export function stubUsgsEvent(
   eventId: string,
   products: Partial<
-    Record<'phase-data' | 'oaf' | 'losspager' | 'dyfi', Responder | ContentFiles>
+    Record<'phase-data' | 'oaf' | 'losspager' | 'dyfi' | 'shake-alert', Responder | ContentFiles>
   > = {},
   detail: Responder = `${eventId}.detail.json`,
   superseded?: Responder,

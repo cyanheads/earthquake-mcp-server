@@ -20,6 +20,7 @@ import {
 import {
   type EarthquakeEventOutput,
   EarthquakeEventSchema,
+  FeltReportsUnavailableSchema,
   formatEvent,
   renderQueryEcho,
 } from '@/mcp-server/tools/schemas.js';
@@ -29,7 +30,7 @@ import {
   unlistedEventTypeListNotice,
   unlistedValueNotice,
 } from '@/mcp-server/tools/vocabulary-notice.js';
-import { getEmscService } from '@/services/emsc/emsc-service.js';
+import { type FeltReportStatus, getEmscService } from '@/services/emsc/emsc-service.js';
 import { CALL_DEADLINE_MS } from '@/services/upstream-call.js';
 import { type EarthquakeQueryParams, MAX_RADIUS_KM } from '@/services/usgs/types.js';
 import { getUsgsService, type UsgsService } from '@/services/usgs/usgs-service.js';
@@ -42,6 +43,10 @@ function formatSearch(result: { source: string; count: number; events: Earthquak
 }
 
 const searchTrailer = {
+  feltReportsUnavailable: {
+    render: () =>
+      '**EMSC-CSEM felt reports unavailable for some or all events.** Retry to retrieve missing counts.',
+  },
   countUnavailable: {
     render: () =>
       '**Total match count unavailable:** the follow-up count query failed, so the total number of matches is unknown for this call. The returned events are unaffected.',
@@ -57,7 +62,7 @@ const searchTrailer = {
 export const earthquakeSearchEvents = tool('earthquake_search_events', {
   title: 'Search Earthquakes',
   description:
-    'Search USGS or independent global EMSC seismic catalogs by time, magnitude, depth, area and source-specific filters. Both include non-tectonic events; event_type="earthquake" excludes them on USGS. Circle and independently optional box edges intersect. Unsupported EMSC filters appear in ignoredFilters. Size queries with earthquake_count_events. Returns limit events per call (at most 1,000), fewer only on the last page. Continue with offset=nextOffset and unchanged filters/order. totalCount is the full match total when known; countUnavailable marks a failed count lookup, so the total is unknown. Paging can retrieve matches beyond 20,000.',
+    'Search USGS or independent global EMSC seismic catalogs by time, magnitude, depth, area and source-specific filters. Both include non-tectonic events; event_type="earthquake" excludes them on USGS. Circle and independently optional box edges intersect. EMSC events can include emsc_felt_reports, separate from USGS DYFI. Unsupported EMSC filters appear in ignoredFilters. Size queries with earthquake_count_events. Returns limit events per call (at most 1,000), fewer only on the last page. Continue with offset=nextOffset and unchanged filters/order. totalCount is the full match total when known; countUnavailable marks a failed count lookup, so the total is unknown. Paging can retrieve matches beyond 20,000.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
 
   input: z.object({
@@ -101,6 +106,7 @@ export const earthquakeSearchEvents = tool('earthquake_search_events', {
   // query echo, and recovery guidance for empty or capped result sets. Populated via
   // ctx.enrich(...) so it reaches both structuredContent and content[] automatically.
   enrichment: {
+    feltReportsUnavailable: FeltReportsUnavailableSchema,
     totalCount: z
       .number()
       .optional()
@@ -287,7 +293,7 @@ export const earthquakeSearchEvents = tool('earthquake_search_events', {
     // The call's budget, armed before the search's own: the vocabulary lookup gets what remains.
     const deadline = Date.now() + CALL_DEADLINE_MS;
 
-    let result: Awaited<ReturnType<UsgsService['searchEvents']>>;
+    let result: Awaited<ReturnType<UsgsService['searchEvents']>> & FeltReportStatus;
     try {
       result =
         input.source === 'emsc'
@@ -396,6 +402,7 @@ export const earthquakeSearchEvents = tool('earthquake_search_events', {
       ...(ignoredFilters.length ? { ignoredFilters } : {}),
       ...(result.totalCount != null ? { totalCount: result.totalCount } : {}),
       ...(result.countUnavailable ? { countUnavailable: true } : {}),
+      ...(result.feltReportsUnavailable ? { feltReportsUnavailable: true } : {}),
       ...(truncated ? { truncated: true, nextOffset } : {}),
     });
     // Notice is last-wins, so send all applicable messages together.

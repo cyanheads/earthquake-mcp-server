@@ -5,16 +5,16 @@
  */
 
 import { z } from '@cyanheads/mcp-ts-core';
-import { maybe } from './product-fields.js';
-import { type AftershockForecast, MAX_RADIUS_KM } from './types.js';
+import { CatalogCircle, maybe } from './product-fields.js';
+import type { AftershockForecast } from './types.js';
 
 /** A published OAF circle must also fit the catalog's radius query. */
 const ForecastCircle = z
   .object({
     regionType: z.literal('circle'),
-    regionCenterLat: z.number().min(-90).max(90),
-    regionCenterLon: z.number().min(-180).max(180),
-    regionRadius: z.number().positive().max(MAX_RADIUS_KM),
+    regionCenterLat: CatalogCircle.shape.latitude,
+    regionCenterLon: CatalogCircle.shape.longitude,
+    regionRadius: CatalogCircle.shape.radius_km,
   })
   .transform((parameters) => ({
     latitude: parameters.regionCenterLat,

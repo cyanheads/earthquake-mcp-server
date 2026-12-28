@@ -1775,6 +1775,11 @@ describe('UsgsService.getEvent — finite-fault models and segments (issue #108)
 
   it('reports segment 1’s model plane and every segment, never a summed size (us6000t7zp)', async () => {
     expect((await captureDetail('us6000t7zp'))?.finite_fault).toStrictEqual({
+      magnitude: 7.537073314948303,
+      magnitude_type: 'Mw',
+      max_slip_m: 1.8232,
+      top_depth_km: 0.2153692649325265,
+      review_status: 'reviewed',
       plane_length_km: 60,
       plane_width_km: 44,
       segments: [
@@ -1800,6 +1805,11 @@ describe('UsgsService.getEvent — finite-fault models and segments (issue #108)
 
   it('lists every further model in other_models, in USGS order (us6000slss)', async () => {
     expect((await captureDetail('us6000slss'))?.finite_fault).toStrictEqual({
+      magnitude: 7.407,
+      magnitude_type: 'Mw',
+      max_slip_m: 1.0241,
+      top_depth_km: 5.74,
+      review_status: 'reviewed',
       plane_length_km: 103.125,
       plane_width_km: 108.2433,
       segments: [{ strike: 199.6996, dip: 58.609, length_km: 57.1476, width_km: 49.0934 }],
@@ -1809,6 +1819,11 @@ describe('UsgsService.getEvent — finite-fault models and segments (issue #108)
       other_models: [
         {
           code: 'us6000slss_2',
+          magnitude: 7.4087,
+          magnitude_type: 'Mw',
+          max_slip_m: 1.1665,
+          top_depth_km: 4.2454,
+          review_status: 'reviewed',
           plane_length_km: 103.125,
           plane_width_km: 113.4375,
           segments: [{ strike: 11.5427, dip: 31.6506, length_km: 43.144, width_km: 62.7218 }],
@@ -1816,6 +1831,38 @@ describe('UsgsService.getEvent — finite-fault models and segments (issue #108)
             'https://earthquake.usgs.gov/product/finite-fault/us6000slss_2/us/1775095739998/FFM.geojson',
           version_updated: '2026-04-02T02:08:59.998Z',
         },
+      ],
+    });
+  });
+
+  it('uses each model’s own publication time to decide whether to include slip', async () => {
+    const cutoff = Date.parse('2019-02-22T00:00:00Z');
+    const properties = { 'maximum-slip': '0.8', 'model-top': '-0.4600' };
+    expect(
+      await faultDetail([
+        { updateTime: cutoff - 1, properties },
+        { updateTime: cutoff, properties: { 'maximum-slip': '0', 'model-top': '0' } },
+        { updateTime: 1e20, properties },
+        { properties },
+        {
+          updateTime: cutoff + 1,
+          properties: {
+            'maximum-slip': 'nan',
+            'derived-magnitude': '7.0',
+            'derived-magnitude-type': '  ',
+            'model-top': 'Infinity',
+            'review-status': '',
+          },
+        },
+      ]),
+    ).toStrictEqual({
+      top_depth_km: -0.46,
+      version_updated: '2019-02-21T23:59:59.999Z',
+      other_models: [
+        { max_slip_m: 0, top_depth_km: 0, version_updated: '2019-02-22T00:00:00.000Z' },
+        { top_depth_km: -0.46 },
+        { top_depth_km: -0.46 },
+        { magnitude: 7, version_updated: '2019-02-22T00:00:00.001Z' },
       ],
     });
   });
@@ -1943,6 +1990,94 @@ describe('UsgsService — ShakeMap maxima stay the land-only summary values (iss
       process_time: '2026-12-16T21:09:26.000Z',
       intensity_map_url:
         'https://earthquake.usgs.gov/product/shakemap/us6000ud6h/us/1797455409876/download/intensity.jpg',
+    });
+  });
+});
+
+describe('UsgsService.getEvent — sequence regions and links', () => {
+  async function detail(products: object) {
+    const event = makeFeature('us1', 6);
+    const payload = { ...event, properties: { ...event.properties, products } };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(payload)));
+    return (await makeService().getEvent('us1', createMockContext())).detail;
+  }
+
+  const circle = {
+    'region-type': 'circle',
+    'circle-latitude': '-90',
+    'circle-longitude': '180',
+    'circle-radiuskm': '20001.6',
+  };
+
+  it('reads only the first sequence and preserves bounds independently of a forecast', async () => {
+    const properties = {
+      ...circle,
+      starttime: '2026-08-05T02:25:41.296-07:00',
+      endtime: '2026-11-18T15:24:27.652Z',
+      'sequence-type': 'sequence',
+      'review-status': ' ',
+    };
+    expect(
+      await detail({
+        'event-sequence': [
+          { properties, updateTime: Date.parse('2026-12-25T00:00:00Z') },
+          { properties: { 'review-status': 'reviewed' } },
+        ],
+      }),
+    ).toStrictEqual({
+      sequence: {
+        region: { latitude: -90, longitude: 180, radius_km: 20001.6 },
+        start: '2026-08-05T09:25:41.296Z',
+        end: '2026-11-18T15:24:27.652Z',
+        type: 'sequence',
+        version_updated: '2026-12-25T00:00:00.000Z',
+      },
+    });
+  });
+
+  it.each([
+    ['region-type', 'rectangle'],
+    ['circle-latitude', '90.1'],
+    ['circle-longitude', '-180.1'],
+    ['circle-radiuskm', '20001.61'],
+    ['circle-radiuskm', '0'],
+    ['circle-radiuskm', ''],
+    ['circle-latitude', 'nan'],
+    ['circle-longitude', undefined],
+  ])('drops only the malformed circle for %s = %s', async (key, value) => {
+    const properties = {
+      ...circle,
+      [key]: value,
+      starttime: '2026-02-30T00:00:00Z',
+      endtime: '2026-03-01T00:00:00Z',
+    };
+    expect(await detail({ 'event-sequence': [{ properties }] })).toStrictEqual({
+      sequence: { end: '2026-03-01T00:00:00.000Z' },
+    });
+  });
+
+  it('omits empty sequences and groups with no valid web links', async () => {
+    const invalid = [
+      '/realtime/product/a.jpg',
+      'ftp://host',
+      'javascript:void(0)',
+      'https://',
+      'https:host',
+      'http://host/\n',
+      'http://host/\r',
+      'http://host/\0',
+    ];
+    const valid = { properties: { text: 'map', url: 'https://example.org/' } };
+    expect(
+      await detail({
+        'event-sequence': [{ properties: { 'sequence-type': ' ', starttime: 'invalid' } }],
+        'impact-link': invalid.map((url) => ({ properties: { text: 'test', url } })),
+        'general-link': [{}, { properties: { text: ' ', url: 'https://example.org/' } }],
+        'scitech-link': [valid],
+      }),
+    ).toBeUndefined();
+    expect(await detail({ 'general-link': [valid] })).toStrictEqual({
+      links: [{ text: 'map', url: 'https://example.org/' }],
     });
   });
 });

@@ -278,7 +278,16 @@ describe('projectTexts and projectObservedImpact', () => {
     expect(entry).toEqual({ text: 'a' });
   });
 
-  it('reads the observed impact from the preferred impact-text product only', () => {
+  it('keeps one impact statement when another product repeats it after conversion', () => {
+    expect(
+      projectObservedImpact([
+        inline('A & B\r\n', 'text/plain', { updateTime: 1000 }),
+        inline('<p>A &amp; B</p>', '1', { updateTime: 2000 }),
+      ]),
+    ).toStrictEqual({ text: 'A & B', version_updated: '1970-01-01T00:00:01.000Z' });
+  });
+
+  it('retains preferred text, then each distinct converted impact statement in USGS order', () => {
     expect(projectObservedImpact(products(T7ZP, 'impact-text'))).toEqual({
       text: 'As of August 24, 2026, at least 6,500 people killed and 226,696 injured; an estimated 50,000 people missing; extensive damage to infrastructure and 59,000 buildings damaged or destroyed based on satellite imagery across 7 states, including the worst affected state of La Guaira where 80% of buildings collapsed. Damage estimated at 37 billion US dollars. Coastal uplift of 20 ft was observed at Galfa Point, Trinidad & Tobago. A tsunami was generated with maximum recorded wave heights of 4 cm on Isla de Mona and at Puerto Yabucoa and 2 cm on Isla de Vieques, Puerto Rico, U. S. Territory; 2 cm at Fort-de-France, Martinique.',
       version_updated: '2026-09-04T15:40:50.040Z',
@@ -286,13 +295,29 @@ describe('projectTexts and projectObservedImpact', () => {
     const preferred = inline('First.', 'text/plain', {
       properties: { 'review-status': 'Reviewed' },
     });
-    expect(projectObservedImpact([preferred, inline('Second.', 'text/plain')])).toEqual({
+    expect(
+      projectObservedImpact([
+        preferred,
+        inline('Second.', 'text/plain', { updateTime: 2000 }),
+        inline('<p>Second.</p>', '1', { updateTime: 3000 }),
+        inline('First.', 'text/plain'),
+        inline('second.', 'text/plain', { updateTime: 1000 }),
+      ]),
+    ).toStrictEqual({
       text: 'First.',
+      other_statements: [
+        { text: 'Second.', version_updated: '1970-01-01T00:00:02.000Z' },
+        { text: 'second.', version_updated: '1970-01-01T00:00:01.000Z' },
+      ],
     });
-    // A preferred product without inline text leaves the statement unknown.
-    expect(projectObservedImpact([{ contents: {} }, inline('Second.', 'text/plain')])).toBe(
-      undefined,
-    );
+  });
+
+  it('uses the first nonblank inline impact even after empty or URL-only products', () => {
+    const skipped = [{ contents: { '': { url: 'https://example.org/' } } }, inline('<br>'), {}];
+    expect(projectObservedImpact([...skipped, inline('Second.', 'text/plain')])).toStrictEqual({
+      text: 'Second.',
+    });
+    expect(projectObservedImpact(skipped)).toBeUndefined();
     expect(projectObservedImpact(undefined)).toBe(undefined);
   });
 });

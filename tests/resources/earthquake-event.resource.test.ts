@@ -231,6 +231,19 @@ describe('earthquakeEventResource — include groups stay off the resource (issu
       report_url:
         'https://earthquake.usgs.gov/product/losspager/us6000u18k/us/1793723988986/onepager.pdf',
     });
+    expect(result.detail?.sequence).toEqual({
+      type: 'sequence',
+      start: '2026-09-09T17:56:06.036Z',
+      end: '2027-10-27T02:21:23.226Z',
+      region: { latitude: 7.5532, longitude: -80.7496, radius_km: 381.6 },
+      review_status: 'reviewed',
+      version_updated: '2026-10-26T16:04:26.275Z',
+    });
+    expect(result.detail?.finite_fault).toMatchObject({
+      max_slip_m: 11.0582,
+      top_depth_km: 0.3756443470178592,
+      magnitude: 7.658392978073394,
+    });
     expect(result.detail?.ground_failure).toEqual({
       version_updated: '2026-10-17T02:18:00.720Z',
       shakemap_version: 11,

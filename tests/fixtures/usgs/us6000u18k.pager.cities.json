@@ -1,0 +1,41 @@
+{
+  "city_source": "simplemaps.com",
+  "all_cities": [
+    {
+      "name": "Tonosi",
+      "lat": 7.4,
+      "lon": -80.44,
+      "pop": 2257,
+      "iscap": false,
+      "mmi": 7.9000000954,
+      "on_map": 1
+    },
+    {
+      "name": "Chitre",
+      "lat": 7.9667,
+      "lon": -80.4333,
+      "pop": 46191,
+      "iscap": false,
+      "mmi": 6.4572563171,
+      "on_map": 1
+    },
+    {
+      "name": "Desamparados",
+      "lat": 9.8967,
+      "lon": -84.0706,
+      "pop": 33866,
+      "iscap": false,
+      "mmi": 3.1369857788,
+      "on_map": 0
+    },
+    {
+      "name": "Desamparados",
+      "lat": 10.0315,
+      "lon": -84.1877,
+      "pop": 26109,
+      "iscap": false,
+      "mmi": 3.2999999523,
+      "on_map": 0
+    }
+  ]
+}

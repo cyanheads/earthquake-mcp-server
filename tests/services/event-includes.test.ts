@@ -12,7 +12,7 @@ import type { StorageService } from '@cyanheads/mcp-ts-core/storage';
 import { createMockContext } from '@cyanheads/mcp-ts-core/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { projectAftershockForecast } from '@/services/usgs/aftershock-forecast.js';
-import { normalizeIncludeGroups, unpublishedIncludes } from '@/services/usgs/event-includes.js';
+import { normalizeIncludeGroups } from '@/services/usgs/event-includes.js';
 import { projectPagerEstimates } from '@/services/usgs/pager-estimates.js';
 import { parsePhaseData, projectArrivals, projectMagnitudes } from '@/services/usgs/quakeml.js';
 import { EVENT_INCLUDE_GROUPS, type EventIncludeGroup } from '@/services/usgs/types.js';
@@ -68,6 +68,8 @@ describe('include normalization', () => {
       'pager',
       'dyfi_places',
       'summary',
+      'city_shaking',
+      'shake_alert',
     ]);
     expect(
       normalizeIncludeGroups([
@@ -81,14 +83,25 @@ describe('include normalization', () => {
     expect(normalizeIncludeGroups(undefined)).toEqual([]);
   });
 
-  it('reports every group not_published for a source with no USGS products', () => {
-    expect(unpublishedIncludes(['origins', 'aftershock_forecast'])).toEqual({
-      unavailable_includes: [
-        { group: 'origins', reason: 'not_published' },
-        { group: 'aftershock_forecast', reason: 'not_published' },
-      ],
+  it('reports missing products in canonical order only when requested', async () => {
+    stubUsgsEvent('us7000tumt', {}, () => {
+      const detail = JSON.parse(fixture('us7000tumt.detail.json'));
+      delete detail.properties.products;
+      return Response.json(detail);
     });
-    expect(unpublishedIncludes([])).toEqual({});
+    const result = await lookup('us7000tumt', [
+      'shake_alert',
+      'aftershock_forecast',
+      'origins',
+      'city_shaking',
+    ]);
+    expect(result.unavailable_includes).toEqual([
+      { group: 'origins', reason: 'not_published' },
+      { group: 'aftershock_forecast', reason: 'not_published' },
+      { group: 'city_shaking', reason: 'not_published' },
+      { group: 'shake_alert', reason: 'not_published' },
+    ]);
+    expect(await lookup('us7000tumt', [])).not.toHaveProperty('unavailable_includes');
   });
 });
 
@@ -655,6 +668,37 @@ describe('aftershock forecast projection', () => {
 });
 
 describe('PAGER projection', () => {
+  it('keeps regional context separate from impact, trimming only the outside', () => {
+    const files = pagerText('us6000u18k');
+    expect(projectPagerEstimates(files).context).toEqual({
+      building_vulnerability: expect.stringContaining('unreinforced brick masonry'),
+      past_earthquake: expect.stringContaining('Valle de la Estrella'),
+      secondary_hazards: expect.stringContaining('tsunamis, landslides and liquefaction'),
+    });
+    expect(projectPagerEstimates(pagerText('us6000u214')).context).toEqual({
+      building_vulnerability: 'There are likely to be no affected structures in this region.',
+      past_earthquake:
+        'There were no earthquakes with significant population exposure to shaking within a 400 km radius of this event.',
+    });
+    const comments = JSON.stringify({
+      struct_comment: '  One  two\nthree  ',
+      secondary_comment: null,
+    });
+    const projected = projectPagerEstimates({ ...files, comments });
+    expect(projected.context).toEqual({ building_vulnerability: 'One  two\nthree' });
+    expect(projected).not.toHaveProperty('impact');
+    const blank = JSON.stringify({ historical_comment: '   ', secondary_comment: null });
+    expect(projectPagerEstimates({ ...files, comments: blank })).not.toHaveProperty('context');
+  });
+
+  it('keeps the original wording and order of nonblank impact statements', () => {
+    const pager = projectPagerEstimates({
+      ...pagerText('us6000u18k'),
+      comments: JSON.stringify({ impact1: '  First  ', impact2: 'Second\nline' }),
+    });
+    expect(pager.impact).toEqual(['  First  ', 'Second\nline']);
+  });
+
   it('projects both alerts with every bracket, the impact statements, and every exposure row', () => {
     const pager = projectPagerEstimates(pagerText('us6000u18k'));
     expect(pager.fatality.level).toBe('yellow');
@@ -819,25 +863,45 @@ describe('UsgsService.getEvent — include requests', () => {
     expect(result).not.toHaveProperty('aftershock_forecasts');
   });
 
-  it('runs the phase-data, forecast, PAGER, and DYFI requests concurrently', async () => {
+  it('starts every independent product download concurrently', async () => {
     const pending: Array<() => void> = [];
     const held = (name: string) => (): Promise<Response> =>
       new Promise((resolve) => pending.push(() => resolve(new Response(fixture(name)))));
-    const { urls } = stubUsgsEvent('us6000u18k', {
-      // Another event's phase-data capture stands in for this event's file.
-      'phase-data': held('ci38457511.phase-data.xml'),
-      oaf: held('us6000u18k.forecast.json'),
-      losspager: {
-        'json/alerts.json': held('us6000u18k.pager.alerts.json'),
-        'json/exposures.json': held('us6000u18k.pager.exposures.json'),
-        'json/comments.json': held('us6000u18k.pager.comments.json'),
+    const { urls } = stubUsgsEvent(
+      'us6000u18k',
+      {
+        // Another event's phase-data capture stands in for this event's file.
+        'phase-data': held('ci38457511.phase-data.xml'),
+        oaf: held('us6000u18k.forecast.json'),
+        losspager: {
+          'json/alerts.json': held('us6000u18k.pager.alerts.json'),
+          'json/exposures.json': held('us6000u18k.pager.exposures.json'),
+          'json/comments.json': held('us6000u18k.pager.comments.json'),
+          'json/cities.json': held('us6000u18k.pager.cities.json'),
+        },
+        'shake-alert': held('nn00914068.shake-alert.json'),
+        dyfi: { 'cdi_zip.txt': held('us6000u18k.cdi_zip.txt') },
       },
-      dyfi: { 'cdi_zip.txt': held('us6000u18k.cdi_zip.txt') },
-    });
+      () => {
+        const detail = JSON.parse(fixture('us6000u18k.detail.json'));
+        const products = detail.properties.products;
+        products.losspager[0].contents['json/cities.json'] = { url: pagerUrl('json/cities.json') };
+        products['shake-alert'] = [
+          {
+            contents: {
+              'summary.json': {
+                url: 'https://earthquake.usgs.gov/product/shake-alert/ew1776130160/ew/1776130485682/summary.json',
+              },
+            },
+          },
+        ];
+        return Response.json(detail);
+      },
+    );
     const promise = lookup('us6000u18k', [...EVENT_INCLUDE_GROUPS]);
-    await vi.waitFor(() => expect(pending).toHaveLength(6));
+    await vi.waitFor(() => expect(pending).toHaveLength(8));
     // Every product request is in flight before any has answered.
-    expect(urls).toHaveLength(7);
+    expect(urls).toHaveLength(9);
     for (const release of pending) release();
     const result = await promise;
     // moment_tensors reads the detail response, so it resolves beside origins.
@@ -851,6 +915,8 @@ describe('UsgsService.getEvent — include requests', () => {
       'aftershock_forecast',
       'pager',
       'dyfi_places',
+      'city_shaking',
+      'shake_alert',
       'unavailable_includes',
     ]);
     // The trimmed capture's general-text product keeps no inline text.
@@ -925,6 +991,7 @@ describe('UsgsService.getEvent — the pager group', () => {
       pagerUrl('json/exposures.json'),
     ]);
     expect(result.pager).not.toHaveProperty('impact');
+    expect(result.pager).not.toHaveProperty('context');
     expect(result.pager?.exposure.countries).toHaveLength(4);
   });
 
@@ -993,6 +1060,8 @@ describe('UsgsService.getEvent — a failed product degrades only its groups', (
       { group: 'pager', reason: 'not_published' },
       { group: 'dyfi_places', reason: 'not_published' },
       { group: 'summary', reason: 'not_published' },
+      { group: 'city_shaking', reason: 'not_published' },
+      { group: 'shake_alert', reason: 'not_published' },
     ]);
     expect(urls.filter((u) => u.includes('/oaf/'))).toHaveLength(1);
   });

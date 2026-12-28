@@ -56,16 +56,18 @@ function jsonResponse(features: EmscFeature[]): Response {
   });
 }
 
+/** In FDSN-only cases the independent felt-report service has no listing. */
+function stubFdsn(response: Response) {
+  vi.stubGlobal('fetch', async (url: string) =>
+    new URL(url).pathname.endsWith('/testimonies-ws/api/search')
+      ? new Response(null, { status: 204 })
+      : response,
+  );
+}
+
 /** Run one EMSC feature carrying `evtype` through the service and return the normalized event. */
 async function eventWithEvtype(evtype: string | undefined): Promise<EarthquakeEvent | undefined> {
-  vi.stubGlobal(
-    'fetch',
-    vi
-      .fn()
-      .mockResolvedValue(
-        jsonResponse([makeFeature('20260810_0000001', 4.6, evtype == null ? {} : { evtype })]),
-      ),
-  );
+  stubFdsn(jsonResponse([makeFeature('20260810_0000001', 4.6, evtype == null ? {} : { evtype })]));
   const result = await makeService().searchEvents({ limit: 10 }, createMockContext() as Context);
   vi.unstubAllGlobals();
   return result.events[0];
@@ -92,15 +94,10 @@ describe('EmscService.searchEvents — null magnitude normalization (issue #13)'
 
 describe('EmscService.searchEvents — unpublished fields stay unasserted (issue #22)', () => {
   it('leaves status null instead of claiming a review the source never reported', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi
-        .fn()
-        .mockResolvedValue(
-          jsonResponse([
-            makeFeature('20260726_0000128', 5.8, { source_catalog: 'EMSC-RTS', auth: 'NEIC' }),
-          ]),
-        ),
+    stubFdsn(
+      jsonResponse([
+        makeFeature('20260726_0000128', 5.8, { source_catalog: 'EMSC-RTS', auth: 'NEIC' }),
+      ]),
     );
 
     const service = makeService();
@@ -111,10 +108,7 @@ describe('EmscService.searchEvents — unpublished fields stay unasserted (issue
   });
 
   it('leaves tsunami null instead of asserting 0 from an absent field', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(jsonResponse([makeFeature('20260726_0000128', 5.8)])),
-    );
+    stubFdsn(jsonResponse([makeFeature('20260726_0000128', 5.8)]));
 
     const service = makeService();
     const result = await service.searchEvents({ limit: 10 }, createMockContext() as Context);
@@ -124,15 +118,10 @@ describe('EmscService.searchEvents — unpublished fields stay unasserted (issue
   });
 
   it('passes source_catalog and auth through as the provenance EMSC does publish', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi
-        .fn()
-        .mockResolvedValue(
-          jsonResponse([
-            makeFeature('20260726_0000125', 3.4, { source_catalog: 'EMSC-RTS', auth: 'NDI' }),
-          ]),
-        ),
+    stubFdsn(
+      jsonResponse([
+        makeFeature('20260726_0000125', 3.4, { source_catalog: 'EMSC-RTS', auth: 'NDI' }),
+      ]),
     );
 
     const service = makeService();
@@ -144,10 +133,7 @@ describe('EmscService.searchEvents — unpublished fields stay unasserted (issue
   });
 
   it('omits source_catalog and auth for a sparse payload that carries neither', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(jsonResponse([makeFeature('20260726_0000124', 4.1)])),
-    );
+    stubFdsn(jsonResponse([makeFeature('20260726_0000124', 4.1)]));
 
     const service = makeService();
     const result = await service.searchEvents({ limit: 10 }, createMockContext() as Context);
@@ -216,14 +202,11 @@ describe('EmscService — a field EMSC always publishes is never invented (issue
   });
 
   it('still reads the ID from the feature id when properties.unid is absent', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(
-        Response.json({
-          type: 'FeatureCollection',
-          features: [without('20260601_0000001', 'unid')],
-        }),
-      ),
+    stubFdsn(
+      Response.json({
+        type: 'FeatureCollection',
+        features: [without('20260601_0000001', 'unid')],
+      }),
     );
     const { events } = await makeService().searchEvents({ limit: 15 }, createMockContext());
     expect(events[0]?.id).toBe('20260601_0000001');
@@ -555,12 +538,7 @@ describe('EmscService — event type normalization (issues #24, #35)', () => {
   it('carries a classification through at all — evtype is the only place EMSC publishes it', async () => {
     // EMSC builds its title from magnitude and region alone, so evtype is unrecoverable
     // once dropped.
-    vi.stubGlobal(
-      'fetch',
-      vi
-        .fn()
-        .mockResolvedValue(jsonResponse([makeFeature('20260726_0000042', 3.1, { evtype: 'ue' })])),
-    );
+    stubFdsn(jsonResponse([makeFeature('20260726_0000042', 3.1, { evtype: 'ue' })]));
 
     const service = makeService();
     const result = await service.searchEvents({ limit: 10 }, createMockContext() as Context);
@@ -572,12 +550,7 @@ describe('EmscService — event type normalization (issues #24, #35)', () => {
   });
 
   it('decodes the dominant "ke" code to the vocabulary USGS publishes', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi
-        .fn()
-        .mockResolvedValue(jsonResponse([makeFeature('20260726_0000043', 5.2, { evtype: 'ke' })])),
-    );
+    stubFdsn(jsonResponse([makeFeature('20260726_0000043', 5.2, { evtype: 'ke' })]));
 
     const service = makeService();
     const result = await service.searchEvents({ limit: 10 }, createMockContext() as Context);
@@ -587,10 +560,7 @@ describe('EmscService — event type normalization (issues #24, #35)', () => {
   });
 
   it('omits event_type when the payload publishes no evtype', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(jsonResponse([makeFeature('20260726_0000044', 2.0)])),
-    );
+    stubFdsn(jsonResponse([makeFeature('20260726_0000044', 2.0)]));
 
     const service = makeService();
     const result = await service.searchEvents({ limit: 10 }, createMockContext() as Context);
@@ -910,7 +880,9 @@ describe('EmscService.getEvent — lookup by EMSC unid (issue #53)', () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(new Response(emscFixture('20190706_0000043.json')))
-      .mockResolvedValueOnce(new Response(emscFixture('20190706_0000043.search.json')));
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response(emscFixture('20190706_0000043.search.json')))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
     vi.stubGlobal('fetch', fetchMock);
 
     const { event } = await makeService().getEvent('20190706_0000043', createMockContext());
@@ -953,10 +925,7 @@ describe('EmscService.getEvent — lookup by EMSC unid (issue #53)', () => {
   });
 
   it('resolves a 1998 EMSC-EMB unid', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(new Response(emscFixture('19980101_0000021.json'))),
-    );
+    stubFdsn(new Response(emscFixture('19980101_0000021.json')));
     const { event } = await makeService().getEvent('19980101_0000021', createMockContext());
     expect(event).toMatchObject({
       id: '19980101_0000021',
@@ -979,7 +948,7 @@ describe('EmscService.getEvent — lookup by EMSC unid (issue #53)', () => {
       'magtype',
     ] as const)
       delete feature.properties[key];
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(feature)));
+    stubFdsn(Response.json(feature));
     const { event } = await makeService().getEvent('20190706_0000043', createMockContext());
     expect(event).toMatchObject({
       id: '20190706_0000043',
@@ -1089,7 +1058,9 @@ describe('EmscService — timeout-expanding retries (issue #79)', () => {
       let attempt = 0;
       vi.stubGlobal(
         'fetch',
-        vi.fn((_url: string, init?: RequestInit) => {
+        vi.fn((url: string, init?: RequestInit) => {
+          if (url.includes('/testimonies-ws/'))
+            return Promise.resolve(new Response(null, { status: 204 }));
           attempt += 1;
           if (attempt === 1) return timedHang(durations, init);
           return delayedResponse(25_000, answer, init);
@@ -1134,7 +1105,9 @@ describe('EmscService — timeout-expanding retries (issue #79)', () => {
     let attempt = 0;
     vi.stubGlobal(
       'fetch',
-      vi.fn((_url: string, init?: RequestInit) => {
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url.includes('/testimonies-ws/'))
+          return Promise.resolve(new Response(null, { status: 204 }));
         attempt += 1;
         if (attempt === 1) return firstFailure();
         if (attempt === 2) return timedHang(hungDurations, init);
@@ -1157,7 +1130,9 @@ describe('EmscService — timeout-expanding retries (issue #79)', () => {
     let attempt = 0;
     vi.stubGlobal(
       'fetch',
-      vi.fn((_url: string, init?: RequestInit) => {
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url.includes('/testimonies-ws/'))
+          return Promise.resolve(new Response(null, { status: 204 }));
         attempt += 1;
         if (attempt === 1) return timedHang(hungDurations, init);
         if (attempt === 2) return Promise.resolve(new Response('Gateway Timeout', { status: 504 }));
@@ -1247,6 +1222,8 @@ describe('EmscService — timeout-expanding retries (issue #79)', () => {
       'fetch',
       vi.fn((input: string | URL | Request, init?: RequestInit) => {
         const url = new URL(input instanceof Request ? input.url : String(input));
+        if (url.pathname.includes('/testimonies-ws/'))
+          return Promise.resolve(new Response(null, { status: 204 }));
         if (url.pathname.endsWith('/count')) {
           countAttempts += 1;
           return hang(url, init);

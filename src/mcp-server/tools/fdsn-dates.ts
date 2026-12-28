@@ -43,7 +43,7 @@ type DateChange = {
  * offsets outside Date.parse's grammar. Keep the decimal digits out of Date
  * so neither range checks nor the EMSC window lose fractional precision.
  */
-function parseBound(supplied: string) {
+export function parseBound(supplied: string) {
   const canonical = normalizeFdsnTimestamp(supplied);
   const parts = FDSN_TIMESTAMP_PATTERN.exec(canonical);
   if (!parts) return;
@@ -76,7 +76,8 @@ function parseBound(supplied: string) {
 
 type Bound = NonNullable<ReturnType<typeof parseBound>>;
 
-function isAfter(start: Bound, end: Bound): boolean {
+/** Compare UTC instants without rounding sub-millisecond catalog times. */
+export function isAfter(start: Bound, end: Bound): boolean {
   if (!start.comparable || !end.comparable) return false;
   if (start.timeMs !== end.timeMs) return start.timeMs > end.timeMs;
   const precision = Math.max(start.fraction.length, end.fraction.length);

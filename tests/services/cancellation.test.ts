@@ -21,6 +21,7 @@ import { EmscService } from '@/services/emsc/emsc-service.js';
 import { CALL_DEADLINE_MS } from '@/services/upstream-call.js';
 import type { UsgsFeature } from '@/services/usgs/types.js';
 import { UsgsService } from '@/services/usgs/usgs-service.js';
+import { delayedResponse, emscFixture, hang } from '../helpers/usgs-fetch-stub.js';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -207,6 +208,51 @@ describe('a live signal does not interfere', () => {
 });
 
 describe('cancellation past the first upstream call', () => {
+  it.each(['mtws', 'testimonies-ws'])('propagates a caller abort during %s', async (service) => {
+    const controller = new AbortController();
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      calls.push(new URL(url).pathname);
+      if (url.includes('/fdsnws/')) return new Response(emscFixture('20190706_0000043.json'));
+      if (url.includes(`/${service}/`)) {
+        const pending = hang(url, init);
+        controller.abort();
+        return pending;
+      }
+      return new Response(null, { status: 204 });
+    });
+    await expect(
+      emsc().getEvent(
+        '20190706_0000043',
+        createMockContext({ signal: controller.signal }),
+        service === 'mtws' ? ['moment_tensors'] : [],
+      ),
+    ).rejects.toMatchObject({ code: JsonRpcErrorCode.RequestCancelled });
+    expect(calls.filter((path) => path === `/${service}/api/search`)).toHaveLength(1);
+  });
+  it('caps both secondary lookups at the time left after the event request', async () => {
+    vi.useFakeTimers();
+    const started = Date.now();
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) =>
+      url.includes('/fdsnws/')
+        ? delayedResponse(30_000, () => new Response(emscFixture('20190706_0000043.json')), init)
+        : hang(url, init),
+    );
+    const service = new EmscService(
+      {} as AppConfig,
+      {} as StorageService,
+      'https://emsc.test',
+      45_000,
+    );
+    const pending = service.getEvent('20190706_0000043', createMockContext(), ['moment_tensors']);
+    await vi.runAllTimersAsync();
+    expect(await pending).toMatchObject({
+      event: { id: '20190706_0000043' },
+      feltReportsUnavailable: true,
+      unavailable_includes: [{ group: 'moment_tensors', reason: 'fetch_failed' }],
+    });
+    expect(Date.now() - started).toBeLessThanOrEqual(CALL_DEADLINE_MS);
+  });
   it.each(['feed', 'usgs', 'emsc'] as const)(
     '%s shares one deadline across requests and retry backoff',
     async (source) => {

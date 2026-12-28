@@ -26,6 +26,8 @@ export interface EarthquakeEvent {
   cdi: number | null;
   depth_km: number | null;
   detail_url?: string;
+  /** EMSC-CSEM felt-report count, including an explicit zero. Absent for unlisted events. */
+  emsc_felt_reports?: number;
   /** How certain the source is of `event_type`. EMSC only — USGS publishes no certainty axis. */
   event_certainty?: EarthquakeEventCertainty;
   /** Event classification in the QuakeML names USGS publishes; EMSC's `evtype` code is decoded to them. Absent when the source publishes none. */
@@ -100,7 +102,7 @@ export interface UsgsProduct<TProperties = Record<string, string | undefined>> {
   properties?: TProperties;
   /** Network that contributed the product. */
   source?: string;
-  /** Product status — `"UPDATE"` for active versions, `"DELETE"` for retracted entries. */
+  /** Product status, including "DELETE" for retractions and "CONFIRMED" or "MISSED" for ShakeAlert. */
   status?: string;
   /** Epoch-millisecond timestamp when USGS published this product version. */
   updateTime?: number;
@@ -233,8 +235,13 @@ export interface UsgsOriginProperties {
  * Older products publish none of these.
  */
 export interface UsgsFiniteFaultProperties {
+  'derived-magnitude'?: string;
+  'derived-magnitude-type'?: string;
+  'maximum-slip'?: string;
   'model-length'?: string;
+  'model-top'?: string;
   'model-width'?: string;
+  'review-status'?: string;
   segments?: string;
   [key: `segment-${number}-${'dip' | 'strike'}`]: string | undefined;
   [key: `subfault-${number}-${'area' | 'length' | 'width'}`]: string | undefined;
@@ -248,12 +255,41 @@ export interface FiniteFaultSegment {
   width_km?: number;
 }
 
-/** One finite-fault model: segment 1's model plane, its segments, and its model file. */
+/** Earlier products can disagree with their model files on maximum slip. */
+export const SLIP_CUTOFF_UTC = '2019-02-22T00:00:00Z';
+
+/** One finite-fault model, with its own magnitude, grid, slip and model file. */
 export interface FiniteFaultModel {
+  magnitude?: number;
+  magnitude_type?: string;
+  max_slip_m?: number;
   model_url?: string;
   plane_length_km?: number;
   plane_width_km?: number;
+  review_status?: string;
   segments?: FiniteFaultSegment[];
+  top_depth_km?: number;
+  version_updated?: string;
+}
+
+/** A distinct impact report in USGS order, independent of PAGER estimates. */
+export type ImpactStatement = Pick<EventText, 'text' | 'version_updated'>;
+
+/** The catalog window and region published with an event, independent of forecast revisions. */
+export interface EventSequence {
+  end?: string;
+  region?: NonNullable<AftershockForecast['region']>;
+  review_status?: string;
+  start?: string;
+  type?: string;
+  version_updated?: string;
+}
+
+/** One impact or general link, with the contributing product's provenance. */
+export interface EventLink {
+  source?: string;
+  text: string;
+  url: string;
   version_updated?: string;
 }
 
@@ -289,6 +325,7 @@ export interface EarthquakeEventDetail {
     shakemap_version?: number;
     version_updated?: string;
   };
+  links?: EventLink[];
   losspager?: {
     alert_level?: string;
     report_url?: string;
@@ -314,8 +351,8 @@ export interface EarthquakeEventDetail {
   };
   /** Every `general-header` product's text, in upstream order. */
   notices?: EventText[];
-  /** The preferred `impact-text` product's text. */
-  observed_impact?: Omit<EventText, 'review_status'>;
+  /** First usable inline impact statement, with subsequent distinct reports in USGS order. */
+  observed_impact?: ImpactStatement & { other_statements?: ImpactStatement[] };
   origin?: {
     azimuthal_gap_deg?: number;
     depth_error_km?: number;
@@ -325,6 +362,7 @@ export interface EarthquakeEventDetail {
     review_status?: string;
     version_updated?: string;
   };
+  sequence?: EventSequence;
   shakemap?: {
     code_version?: string;
     intensity_map_url?: string;
@@ -348,6 +386,8 @@ export const EVENT_INCLUDE_GROUPS = [
   'pager',
   'dyfi_places',
   'summary',
+  'city_shaking',
+  'shake_alert',
 ] as const;
 
 export type EventIncludeGroup = (typeof EVENT_INCLUDE_GROUPS)[number];
@@ -398,13 +438,13 @@ export interface EventMomentTensor {
   code?: string;
   /** Centroid depth of this solution, in km. */
   derived_depth_km?: number;
-  /** True for the first `moment-tensor` product — the one `detail.moment_tensor` reads. */
+  /** The preferred USGS product or a solution EMSC explicitly marks preferred. */
   is_preferred: boolean;
   magnitude?: number;
   magnitude_type?: string;
   nodal_plane_1?: NodalPlane;
   nodal_plane_2?: NodalPlane;
-  /** As published, usually a 0–1 fraction. Values above 1 are percentages. */
+  /** EMSC fraction or original USGS value. Values above 1 are percentages. */
   percent_double_couple?: number;
   review_status?: string;
   /** Scalar seismic moment, in newton-metres. */
@@ -490,6 +530,11 @@ interface PagerLossEstimate {
  */
 export interface PagerEstimates {
   alert_level?: string;
+  context?: {
+    building_vulnerability?: string;
+    past_earthquake?: string;
+    secondary_hazards?: string;
+  };
   economic: PagerLossEstimate;
   exposure: {
     countries: { country_code: string; country_name?: string; population: number[] }[];
@@ -529,10 +574,36 @@ export interface DyfiPlaces {
   response_count: number;
 }
 
+/** Every modeled city intensity from the preferred PAGER product, highest MMI first. */
+export interface CityShaking {
+  cities: {
+    country_code?: string;
+    is_capital: boolean;
+    latitude: number;
+    longitude: number;
+    mmi: number;
+    name: string;
+    population?: number;
+  }[];
+  city_count: number;
+  version_updated?: string;
+}
+
+/** USGS post-event ShakeAlert summary. A missed alert can carry only product metadata. */
+export interface ShakeAlert {
+  announcement?: string;
+  cities?: { distance_km: number; mmi: number; name: string; warning_time_s: number }[];
+  initial_alert?: { magnitude: number; num_stations?: number; seconds_after_origin: number };
+  phone_alerts?: string;
+  review_status?: string;
+  status?: string;
+  version_updated?: string;
+}
+
 /** A requested include group the response does not carry, and why. */
 export interface UnavailableInclude {
   group: EventIncludeGroup;
-  reason: 'not_published' | 'fetch_failed';
+  reason: 'not_published' | 'fetch_failed' | 'not_read_from_source';
 }
 
 /** The include groups an event lookup returns — each present only when requested and available. */
@@ -540,13 +611,15 @@ export interface EventIncludes {
   aftershock_forecast?: AftershockForecast;
   aftershock_forecasts?: AftershockForecastRevision[];
   arrivals?: EventArrival[];
+  city_shaking?: CityShaking;
   dyfi_places?: DyfiPlaces;
   magnitudes?: EventMagnitude[];
-  /** Every `moment-tensor` product's solution, in upstream order. */
+  /** All contributed solutions, preferred first. */
   moment_tensors?: EventMomentTensor[];
   origins?: EventOrigin[];
   pager?: PagerEstimates;
   pager_versions?: PagerVersionSummary[];
+  shake_alert?: ShakeAlert;
   /** Every `general-text` product's text, in upstream order. */
   summary?: EventText[];
   unavailable_includes?: UnavailableInclude[];

@@ -131,6 +131,8 @@ describe.each(['usgs', 'emsc'] as const)('%s date bounds on the wire', (source) 
     async (tool) => {
       const fetchMock = vi.fn(async (url: string) => {
         if (new URL(url).pathname.endsWith('/count')) return Response.json({ count: 2 });
+        if (new URL(url).pathname.endsWith('/testimonies-ws/api/search'))
+          return new Response(null, { status: 204 });
         return new Response(
           source === 'usgs'
             ? fixture('us7000ttxz.search.json')
@@ -169,7 +171,11 @@ describe.each(['usgs', 'emsc'] as const)('%s date bounds on the wire', (source) 
         if (source === 'usgs') expect(text).toContain('Truncated updated_after');
         else expect(text).not.toContain('Truncated');
       }
-      const urls = fetchMock.mock.calls.map(([url]) => new URL(url));
+      const requests = fetchMock.mock.calls.map(([url]) => new URL(url));
+      const urls = requests.filter((url) => url.pathname.startsWith('/fdsnws/'));
+      expect(requests.length - urls.length).toBe(
+        source === 'emsc' && tool === earthquakeSearchEvents ? 1 : 0,
+      );
       expect(urls.map((url) => url.pathname.split('/').pop())).toEqual(
         tool === earthquakeSearchEvents ? ['query', 'count'] : ['count'],
       );
@@ -318,11 +324,11 @@ describe.each(['usgs', 'emsc'] as const)('%s date bounds on the wire', (source) 
   );
 
   it.each([earthquakeSearchEvents, earthquakeCountEvents])(
-    '$name rejects blank and ambiguous dates before network access on both surfaces',
+    '$name rejects whitespace and ambiguous dates before network access on both surfaces',
     async (tool) => {
       const fetchMock = vi.fn();
       vi.stubGlobal('fetch', fetchMock);
-      for (const value of ['', '03/05/2020']) {
+      for (const value of ['   ', '03/05/2020']) {
         const result = await runToolContract(tool, { source, end_time: value });
         expect(result.isError).toBe(true);
         expect(JSON.stringify(result.structuredContent)).toContain('ISO 8601');
