@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.6.2](changelog/0.6.x/0.6.2.md) — 2026-12-28
+
+Count earthquakes by UTC day, month or year, compare EMSC felt reports and moment tensors, and inspect USGS city shaking and ShakeAlert summaries.
+
 ## [0.6.1](changelog/0.6.x/0.6.1.md) — 2026-12-25
 
 USGS event details preserve literal CDATA and keep finite-fault segment numbering without trailing gaps.
